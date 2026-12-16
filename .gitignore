@@ -1,0 +1,29 @@
+# Go binaries & build outputs
+bin/
+dist/
+*.exe
+*.test
+*.out
+/rocket-server
+/server/rocket-server
+/rocket-cli
+/clients/go/rocket-cli
+tests/interop/.build/
+tests/interop/go/rocket-interop-go
+
+# Node / JS
+node_modules/
+npm-debug.log*
+
+# Rust / WASM build artifacts
+target/
+wasm/argon2id/pkg/
+*.wasm
+
+# Environment & local runtime data
+.env
+.env.*
+data/
+blobs/
+meta.log
+*.db
