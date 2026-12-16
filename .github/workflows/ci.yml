@@ -93,7 +93,7 @@ jobs:
         run: cargo fmt --check
 
       - name: Clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
 
       - name: Test
         run: cargo test
@@ -101,14 +101,26 @@ jobs:
       - name: Build WASM release
         run: cargo build --target wasm32-unknown-unknown --release
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argon2id-wasm
+          path: wasm/argon2id/target/wasm32-unknown-unknown/release/rocket_argon2id_wasm.wasm
+          retention-days: 1
+
   ts-client:
     name: TypeScript Client
+    needs: rust-wasm
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: clients/ts
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: argon2id-wasm
+          path: wasm/argon2id/target/wasm32-unknown-unknown/release
 
       - uses: actions/setup-node@v4
         with:

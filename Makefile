@@ -19,7 +19,7 @@ lint:
 	cd server && go vet ./...
 	@test -z "$$(cd clients/go && gofmt -l .)" || (cd clients/go && gofmt -l . && exit 1)
 	cd clients/go && go vet ./...
-	cd wasm/argon2id && cargo fmt --check && cargo clippy -- -D warnings
+	cd wasm/argon2id && cargo fmt --check && cargo clippy --target wasm32-unknown-unknown -- -D warnings
 	cd clients/ts && npm run typecheck
 
 build-cli:
