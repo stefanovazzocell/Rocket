@@ -1,0 +1,16 @@
+{
+  "name": "@rocket/client",
+  "version": "6.0.0",
+  "description": "Zero-dependency standalone TypeScript client library for Rocket 6.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "esbuild test/*.test.ts --bundle --platform=node --format=esm --outdir=.test-dist && node --test .test-dist/*.test.js && rm -rf .test-dist"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
