@@ -1,0 +1,13 @@
+[package]
+name = "rocket-argon2id-wasm"
+version = "6.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+strip = true
