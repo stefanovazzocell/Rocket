@@ -26,6 +26,9 @@ func TestLoadFromEnvDefaults(t *testing.T) {
 	if cfg.PersistMode != PersistEphemeral {
 		t.Fatalf("expected ephemeral mode, got %s", cfg.PersistMode)
 	}
+	if cfg.InstanceID != "rkt.one" {
+		t.Fatalf("expected default instance_id rkt.one, got %q", cfg.InstanceID)
+	}
 	ns, ok := cfg.Namespaces["rocket"]
 	if !ok {
 		t.Fatal("expected default rocket namespace")

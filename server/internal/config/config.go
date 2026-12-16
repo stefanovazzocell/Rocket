@@ -111,7 +111,7 @@ func LoadFromEnv() (ServerConfig, error) {
 	cfg := ServerConfig{
 		ListenAddr:          ":8080",
 		DataDir:             "./data",
-		InstanceID:          "rocket.local",
+		InstanceID:          "rkt.one",
 		PersistMode:         PersistEphemeral,
 		OPRFPoWBits:         0,
 		MaxConcurrentReads:  64,

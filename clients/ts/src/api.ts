@@ -1,4 +1,11 @@
-import { base64UrlEncode, concatByteArrays, sha256, toBufferSource, utf8Decode } from './encoding.ts';
+import {
+  base64UrlDecodeStrict,
+  base64UrlEncode,
+  concatByteArrays,
+  sha256,
+  toBufferSource,
+  utf8Decode,
+} from './encoding.ts';
 import {
   deriveMasterAndSubkeys,
   encryptChunks,
@@ -40,6 +47,7 @@ export interface ParamsResponse {
   version: number;
   instance_id: string;
   server_time: number;
+  pow_epoch: string;
   oprf: OprfParamsInput;
   namespace: NamespacePolicy;
 }
@@ -49,6 +57,7 @@ export interface VerifiedParams {
   instanceId: string;
   serverTime: number;
   clockOffsetSec: number;
+  powEpoch: Uint8Array<ArrayBuffer>;
   oprfKey: VerifiedOprfKey;
   namespace: NamespacePolicy;
 }
@@ -290,6 +299,10 @@ export class RocketClient {
     if (typeof data.server_time !== 'number' || !Number.isSafeInteger(data.server_time)) {
       throw new Error('Invalid or missing server_time in params response');
     }
+    if (typeof data.pow_epoch !== 'string' || data.pow_epoch.length !== 22) {
+      throw new Error('Invalid or missing pow_epoch in params response');
+    }
+    const powEpoch = base64UrlDecodeStrict(data.pow_epoch, 16);
     const oprfKey = await verifyOprfParams(data.oprf);
     validatePowBits('oprf.pow_bits', oprfKey.powBits, MAX_CLIENT_POW_BITS);
     const pow = data.namespace?.pow;
@@ -312,6 +325,7 @@ export class RocketClient {
       instanceId: data.instance_id,
       serverTime: data.server_time,
       clockOffsetSec,
+      powEpoch,
       oprfKey,
       namespace: data.namespace,
     };
@@ -668,6 +682,8 @@ export async function createRocketShare(
           op: 'O',
           keySlot,
           bits: params.oprfKey.powBits,
+          instanceId: params.instanceId,
+          powEpoch: params.powEpoch,
           sizeBucket: 10,
           clockOffsetSec: params.clockOffsetSec,
           ...(options.onPowProgress ? { onProgress: options.onPowProgress } : {}),
@@ -712,6 +728,8 @@ export async function createRocketShare(
         op: 'P',
         keySlot: laneB.keys.lookupKey,
         bits: powBits,
+        instanceId: laneB.params.instanceId,
+        powEpoch: laneB.params.powEpoch,
         sizeBucket,
         clockOffsetSec: laneB.params.clockOffsetSec,
         ...(options.onPowProgress ? { onProgress: options.onPowProgress } : {}),

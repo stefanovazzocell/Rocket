@@ -485,7 +485,7 @@ async function runFuzz(go: GoBatchClient, rustBin: string): Promise<Record<strin
     }
   }
 
-  // 6. 30 71-byte Hashcash PoW cases
+  // 6. 30 95-byte Hashcash PoW cases
   {
     const ops = ['G', 'P', 'U', 'D', 'O'] as const;
     const bodySizes = [0, 1, 1024, 1025, 262144, 262145, 1048576, 33554432, 96 * 1024 * 1024];
@@ -493,9 +493,10 @@ async function runFuzz(go: GoBatchClient, rustBin: string): Promise<Record<strin
       const bodyBytes = i < bodySizes.length ? bodySizes[i]! : rng.nextInt(0, 96 * 1024 * 1024);
       const op = ops[i % ops.length]!;
       const ns = i % 2 === 0 ? 'rocket' : 'custom_ns';
+      const instanceId = i % 2 === 0 ? 'rkt.one' : `inst-${i}.example.com`;
+      const powEpoch = rng.nextBytes(16);
       const keySlot = rng.nextBytes(32);
       const timestampSec = 1700000000 + rng.nextInt(0, 1000000);
-      const nonce = BigInt(rng.nextU32()) | (BigInt(rng.nextU32()) << 32n);
       const policy = {
         get_bits: 16,
         post_base_bits: 18,
@@ -506,31 +507,18 @@ async function runFuzz(go: GoBatchClient, rustBin: string): Promise<Record<strin
 
       const tsSizeBucket = sizeBucketForLength(bodyBytes);
       const tsDiff = calculatePowBits(op, policy, tsSizeBucket, oprfPowBits);
-      const tsInput = buildPowInput(ns, op, keySlot, timestampSec, tsSizeBucket, nonce);
-      const tsDigest = sha256Sync(tsInput);
 
-      const goRes = await go.call({
-        op: 'pow_info',
-        body_bytes: bodyBytes,
-        pow_op: op,
-        namespace: ns,
-        key_slot_hex: toHex(keySlot),
-        timestamp_sec: timestampSec,
-        size_bucket: tsSizeBucket,
-        nonce: Number(nonce & 0x1fffffffffffffn), // only use 53-bit safe nonces for JSON roundtrip
-        policy,
-        oprf_pow_bits: oprfPowBits,
-      });
-
-      // Re-test with 53-bit safe nonce so JSON number in Go matches BigInt in TS
+      // Use 53-bit safe nonce so JSON number in Go matches BigInt in TS
       const safeNonce = BigInt(rng.nextU32()) | (BigInt(rng.nextInt(0, 0x1fffff)) << 32n);
-      const tsInputSafe = buildPowInput(ns, op, keySlot, timestampSec, tsSizeBucket, safeNonce);
+      const tsInputSafe = buildPowInput(ns, op, keySlot, timestampSec, tsSizeBucket, instanceId, powEpoch, safeNonce);
       const tsDigestSafe = sha256Sync(tsInputSafe);
       const goResSafe = await go.call({
         op: 'pow_info',
         body_bytes: bodyBytes,
         pow_op: op,
         namespace: ns,
+        instance_id: instanceId,
+        pow_epoch_hex: toHex(powEpoch),
         key_slot_hex: toHex(keySlot),
         timestamp_sec: timestampSec,
         size_bucket: tsSizeBucket,
@@ -542,8 +530,8 @@ async function runFuzz(go: GoBatchClient, rustBin: string): Promise<Record<strin
       assert.equal(goResSafe.ok, true, goResSafe.error);
       assert.equal(tsSizeBucket, goResSafe.size_bucket, `SizeBucket mismatch at ${i}`);
       assert.equal(tsDiff, goResSafe.difficulty, `Difficulty mismatch at ${i}`);
-      assert.equal(toHex(tsInputSafe), goResSafe.hex, `PoW input 71B mismatch at ${i}`);
-      assert.equal(tsInputSafe.byteLength, 71);
+      assert.equal(toHex(tsInputSafe), goResSafe.hex, `PoW input 95B mismatch at ${i}`);
+      assert.equal(tsInputSafe.byteLength, 95);
       // Verify leading zero bits agrees with Go
       let lzb = 0;
       for (const b of tsDigestSafe) {
@@ -555,8 +543,6 @@ async function runFuzz(go: GoBatchClient, rustBin: string): Promise<Record<strin
         }
       }
       assert.equal(lzb, goResSafe.leading_zero, `LeadingZeroBits mismatch at ${i}`);
-      void goRes;
-      void tsDigest;
       counts.pow++;
     }
   }
@@ -579,6 +565,8 @@ async function tsGetEnvelope(client: RocketClient, ns: string, shareId: string):
       op: 'O',
       keySlot,
       bits: params.oprfKey.powBits,
+      instanceId: params.instanceId,
+      powEpoch: params.powEpoch,
       sizeBucket: 10,
       clockOffsetSec: params.clockOffsetSec,
     }).header;
@@ -592,6 +580,8 @@ async function tsGetEnvelope(client: RocketClient, ns: string, shareId: string):
     op: 'G',
     keySlot: keys.lookupKey,
     bits: params.namespace.pow.get_bits,
+    instanceId: params.instanceId,
+    powEpoch: params.powEpoch,
     sizeBucket: 10,
     clockOffsetSec: params.clockOffsetSec,
   });
@@ -711,6 +701,8 @@ async function runE2E(goBin: string, baseUrl: string): Promise<number> {
     op: 'G',
     keySlot: tsUrlRes.keys.lookupKey,
     bits: params.namespace.pow.get_bits,
+    instanceId: params.instanceId,
+    powEpoch: params.powEpoch,
     sizeBucket: 10,
     clockOffsetSec: params.clockOffsetSec,
   });
@@ -732,6 +724,8 @@ async function runE2E(goBin: string, baseUrl: string): Promise<number> {
     op: 'D',
     keySlot: tsUrlRes.keys.lookupKey,
     bits: params.namespace.pow.delete_bits,
+    instanceId: params.instanceId,
+    powEpoch: params.powEpoch,
     sizeBucket: 10,
     clockOffsetSec: params.clockOffsetSec,
   });
@@ -742,6 +736,8 @@ async function runE2E(goBin: string, baseUrl: string): Promise<number> {
     op: 'G',
     keySlot: tsUrlRes.keys.lookupKey,
     bits: params.namespace.pow.get_bits,
+    instanceId: params.instanceId,
+    powEpoch: params.powEpoch,
     sizeBucket: 10,
     clockOffsetSec: params.clockOffsetSec + 1,
   });
@@ -759,6 +755,8 @@ async function runE2E(goBin: string, baseUrl: string): Promise<number> {
     op: 'P',
     keySlot: tsUrlRes.keys.lookupKey,
     bits: calculatePowBits('P', params.namespace.pow, sizeBucketForLength(dummyBody.byteLength)),
+    instanceId: params.instanceId,
+    powEpoch: params.powEpoch,
     sizeBucket: sizeBucketForLength(dummyBody.byteLength),
     clockOffsetSec: params.clockOffsetSec + 1,
   });

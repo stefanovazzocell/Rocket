@@ -80,17 +80,29 @@ func TestPackPoWInput(t *testing.T) {
 	var dst [PoWInputLen]byte
 	var nsHash [8]byte
 	var keySlot [32]byte
+	var instanceHash [8]byte
+	var powEpoch [PoWEpochBytes]byte
 	nsHash[0] = 0xAA
 	keySlot[31] = 0xBB
-	PackPoWInput(&dst, nsHash, PoWOpPost, keySlot, 12345, 20, 99)
+	instanceHash[0] = 0xCC
+	instanceHash[7] = 0xDD
+	powEpoch[0] = 0xEE
+	powEpoch[15] = 0xFF
+	PackPoWInput(&dst, nsHash, PoWOpPost, keySlot, 12345, 20, instanceHash, powEpoch, 99)
 
+	if len(dst) != 95 {
+		t.Fatalf("unexpected PoWInputLen: %d", len(dst))
+	}
 	if string(dst[0:13]) != PoWPrefix {
 		t.Fatalf("bad prefix: %q", dst[0:13])
 	}
 	if dst[13] != 0xAA || dst[21] != PoWOpPost || dst[53] != 0xBB || dst[62] != 20 {
 		t.Fatal("packed field mismatch")
 	}
-	if binary.BigEndian.Uint64(dst[54:62]) != 12345 || binary.BigEndian.Uint64(dst[63:71]) != 99 {
+	if dst[63] != 0xCC || dst[70] != 0xDD || dst[71] != 0xEE || dst[86] != 0xFF {
+		t.Fatal("packed instanceHash/powEpoch mismatch")
+	}
+	if binary.BigEndian.Uint64(dst[54:62]) != 12345 || binary.BigEndian.Uint64(dst[87:95]) != 99 {
 		t.Fatal("packed uint64 mismatch")
 	}
 }

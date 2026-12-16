@@ -28,7 +28,7 @@ const (
 	coprimeChallenges     = 9
 	replayBucketCap       = 100000
 	replayGet404BucketCap = 10000
-	powWindowPastSec      = 120
+	powWindowPastSec      = 300
 	powWindowFutSec       = 30
 )
 
@@ -286,6 +286,46 @@ func NSHash(ns string) [8]byte {
 	return out
 }
 
+// InstanceHash returns SHA-256(UTF8(instanceID))[0:8].
+func InstanceHash(instanceID string) [8]byte {
+	sum := sha256.Sum256([]byte(instanceID))
+	var out [8]byte
+	copy(out[:], sum[:8])
+	return out
+}
+
+// PoWEpoch returns floor(ts / 300) for the given Unix timestamp.
+func PoWEpoch(ts int64) int64 {
+	return floorDiv(ts, wire.PoWEpochStepSec)
+}
+
+// PoWEpochToken computes HMAC-SHA256(serverPepper, "rocket-v6-pow-epoch:" || UTF8(instanceID) || 0x00 || uint64be(epoch))[0:16].
+func PoWEpochToken(serverPepper [32]byte, instanceID string, epoch int64) [wire.PoWEpochBytes]byte {
+	mac := hmac.New(sha256.New, serverPepper[:])
+	mac.Write([]byte("rocket-v6-pow-epoch:"))
+	mac.Write([]byte(instanceID))
+	mac.Write([]byte{0x00})
+	var epochBuf [8]byte
+	binary.BigEndian.PutUint64(epochBuf[:], uint64(epoch))
+	mac.Write(epochBuf[:])
+	var out [wire.PoWEpochBytes]byte
+	copy(out[:], mac.Sum(nil)[:wire.PoWEpochBytes])
+	return out
+}
+
+// CandidatePoWEpochTokens returns the valid epoch tokens at verification time now:
+// cur, cur-1, and cur+1 when now + powWindowFutSec >= (cur+1)*PoWEpochStepSec.
+func CandidatePoWEpochTokens(serverPepper [32]byte, instanceID string, now int64) [][wire.PoWEpochBytes]byte {
+	cur := PoWEpoch(now)
+	tokens := make([][wire.PoWEpochBytes]byte, 0, 3)
+	tokens = append(tokens, PoWEpochToken(serverPepper, instanceID, cur))
+	tokens = append(tokens, PoWEpochToken(serverPepper, instanceID, cur-1))
+	if now+powWindowFutSec >= (cur+1)*wire.PoWEpochStepSec {
+		tokens = append(tokens, PoWEpochToken(serverPepper, instanceID, cur+1))
+	}
+	return tokens
+}
+
 func isValidPoWOp(op byte) bool {
 	switch op {
 	case wire.PoWOpOPRF, wire.PoWOpGet, wire.PoWOpPost, wire.PoWOpPut, wire.PoWOpDelete:
@@ -340,14 +380,18 @@ func RequiredPoWBits(nsCfg config.NamespaceConfig, oprfBits int, op byte, sizeBu
 	return bits, nil
 }
 
-// VerifyPoW checks the timestamp window, size bucket rule, and SHA-256 leading zero bits.
-func VerifyPoW(nsHash [8]byte, op byte, keySlot [32]byte, proof wire.PoWProof, requiredBits int, now int64) ([32]byte, error) {
+// VerifyPoW checks the timestamp window, size bucket rule, and SHA-256 leading zero bits
+// against any of the candidate epochTokens, returning the matching digest for ReplayKey.
+func VerifyPoW(nsHash [8]byte, op byte, keySlot [32]byte, instanceHash [8]byte, epochTokens [][wire.PoWEpochBytes]byte, proof wire.PoWProof, requiredBits int, now int64) ([32]byte, error) {
 	var digest [32]byte
 	if !isValidPoWOp(op) {
 		return digest, fmt.Errorf("unknown PoW op %q", op)
 	}
 	if requiredBits < 0 {
 		return digest, errors.New("requiredBits cannot be negative")
+	}
+	if len(epochTokens) == 0 {
+		return digest, errors.New("no candidate PoW epoch tokens")
 	}
 	if proof.SizeBucket < wire.MinSizeBucket || proof.SizeBucket > wire.MaxSizeBucket {
 		return digest, ErrPoWInvalidBucket
@@ -362,13 +406,14 @@ func VerifyPoW(nsHash [8]byte, op byte, keySlot [32]byte, proof wire.PoWProof, r
 	}
 
 	var input [wire.PoWInputLen]byte
-	wire.PackPoWInput(&input, nsHash, op, keySlot, uint64(proof.TimestampSec), uint8(proof.SizeBucket), proof.Nonce)
-	digest = sha256.Sum256(input[:])
-
-	if !HasLeadingZeroBits(digest, requiredBits) {
-		return digest, ErrPoWInsufficient
+	for _, tok := range epochTokens {
+		wire.PackPoWInput(&input, nsHash, op, keySlot, uint64(proof.TimestampSec), uint8(proof.SizeBucket), instanceHash, tok, proof.Nonce)
+		d := sha256.Sum256(input[:])
+		if HasLeadingZeroBits(d, requiredBits) {
+			return d, nil
+		}
 	}
-	return digest, nil
+	return digest, ErrPoWInsufficient
 }
 
 // HasLeadingZeroBits reports whether digest starts with at least bits zero bits.
@@ -437,7 +482,7 @@ func (b *replayBucket) insertEvicting(key uint64, capacity int) {
 }
 
 // ReplayMap tracks seen PoW proofs across 1-minute buckets partitioned by (minute, op, ns)
-// covering [now-120, now+30]. GET live and GET 404 proofs degrade gracefully by evicting
+// covering [now-300, now+30]. All operations degrade gracefully by evicting
 // the oldest entry in their bounded per-minute ring rather than returning ErrReplayMapFull.
 // When idle, all maps stay nil to minimize memory usage.
 type ReplayMap struct {
@@ -603,9 +648,14 @@ func (r *ReplayMap) pruneLocked(now int64) {
 	}
 }
 
-func floorDiv60(ts int64) int64 {
-	if ts >= 0 {
-		return ts / 60
+func floorDiv(a, d int64) int64 {
+	q := a / d
+	if a < 0 && a%d != 0 {
+		q--
 	}
-	return (ts - 59) / 60
+	return q
+}
+
+func floorDiv60(ts int64) int64 {
+	return floorDiv(ts, 60)
 }

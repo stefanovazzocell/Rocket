@@ -30,7 +30,7 @@ The client derives the delete token, solves a high-difficulty Hashcash proof-of-
 
 ## 1. Global HTTP rules
 
-- Cache policy: Every `/v1/*` response sets `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff`.
+- Cache policy: Every `/v1/*` response sets `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff`, except `GET /v1/ns/{ns}/params` which sets `Cache-Control: public, max-age=10`.
 - Opaque paths: The lookup key never appears in the URL path or query string.
 - Strict header encodings:
   - X-KV-Key, X-KV-Delete-Hash, and X-KV-Delete-Token must be exact 43-character unpadded base64url strings. The server decodes them with strict padding-bit checks (`base64.RawURLEncoding.Strict()`, 32 bytes).
@@ -43,15 +43,16 @@ The client derives the delete token, solves a high-difficulty Hashcash proof-of-
 
 ### GET /v1/ns/{ns}/params
 
-Returns jittered and rounded server time ((now + rand[-5, +5]) rounded to 10-second increments), OPRF public key, coprimality proof, and policy for the requested namespace {ns}. Unknown {ns} returns 404 Not Found so the server never enumerates configured namespaces.
+Returns jittered and rounded server time ((now + rand[-5, +5]) rounded to 10-second increments), a stateless rotating 300-second PoW epoch token (`pow_epoch`), OPRF public key, coprimality proof, and policy for the requested namespace {ns}. Unknown {ns} returns 404 Not Found so the server never enumerates configured namespaces.
 
 Response 200 OK (application/json):
 
 ```json
 {
   "version": 6,
-  "instance_id": "rocket.example.com",
+  "instance_id": "rkt.one",
   "server_time": 1797264000,
+  "pow_epoch": "<22-char unpadded base64url of 16-byte HMAC epoch token>",
   "oprf": {
     "alg": "rsa-3072-fdh-hkdf-sha256",
     "key_id": "a1b2c3d4e5f60718",

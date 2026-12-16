@@ -38,8 +38,11 @@ const (
 	MaxSizeBucket      = 27
 	DefaultSmallBucket = 10
 
-	PoWPrefix   = "rocket-v6-pow"
-	PoWInputLen = 71
+	PoWPrefix       = "rocket-v6-pow"
+	PoWInputLen     = 95
+	PoWEpochBytes   = 16
+	PoWEpochB64Len  = 22
+	PoWEpochStepSec = 300
 )
 
 // Wire format constants.
@@ -111,15 +114,17 @@ func ParsePoWHeader(s string) (PoWProof, error) {
 	}, nil
 }
 
-// PackPoWInput writes the 71-byte Hashcash preimage into dst.
-func PackPoWInput(dst *[PoWInputLen]byte, nsHash [8]byte, op byte, keySlot [32]byte, timestampSec uint64, sizeBucket uint8, nonce uint64) {
+// PackPoWInput writes the 95-byte Hashcash preimage into dst.
+func PackPoWInput(dst *[PoWInputLen]byte, nsHash [8]byte, op byte, keySlot [32]byte, timestampSec uint64, sizeBucket uint8, instanceHash [8]byte, powEpoch [PoWEpochBytes]byte, nonce uint64) {
 	copy(dst[0:13], PoWPrefix)
 	copy(dst[13:21], nsHash[:])
 	dst[21] = op
 	copy(dst[22:54], keySlot[:])
 	binary.BigEndian.PutUint64(dst[54:62], timestampSec)
 	dst[62] = sizeBucket
-	binary.BigEndian.PutUint64(dst[63:71], nonce)
+	copy(dst[63:71], instanceHash[:])
+	copy(dst[71:87], powEpoch[:])
+	binary.BigEndian.PutUint64(dst[87:95], nonce)
 }
 
 // ParseTTL parses X-KV-TTL and clamps it to [minTTL, maxTTL].

@@ -198,6 +198,7 @@ describe('api client', () => {
             version: 6,
             instance_id: 'rocket.example.com',
             server_time: Math.floor(Date.now() / 1000),
+            pow_epoch: base64UrlEncode(new Uint8Array(16).fill(0x42)),
             oprf: {
               alg: 'rsa-3072-fdh-hkdf-sha256',
               key_id: keyId,
@@ -310,6 +311,7 @@ describe('api client', () => {
             version: 6,
             instance_id: 'rocket.example.com',
             server_time: Math.floor(Date.now() / 1000),
+            pow_epoch: base64UrlEncode(new Uint8Array(16).fill(0x42)),
             oprf: {
               alg: 'rsa-3072-fdh-hkdf-sha256',
               key_id: keyId,
@@ -406,6 +408,7 @@ describe('api client', () => {
             version: 6,
             instance_id: 'rocket.example.com',
             server_time: Math.floor(Date.now() / 1000),
+            pow_epoch: base64UrlEncode(new Uint8Array(16).fill(0x42)),
             oprf: {
               alg: 'rsa-3072-fdh-hkdf-sha256',
               key_id: keyId,
@@ -512,6 +515,21 @@ describe('api client', () => {
       () => mismatchClient.fetchParams('rocket', 'pinned.example.com'),
       /instance_id mismatch/,
     );
+
+    const badEpochClient = new RocketClient({
+      baseUrl: 'https://api.example.com',
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            version: 6,
+            instance_id: 'rocket.example.com',
+            server_time: 1700000000,
+            pow_epoch: 'too-short',
+          }),
+          { status: 200 },
+        ),
+    });
+    await assert.rejects(() => badEpochClient.fetchParams('rocket'), /pow_epoch/);
   });
 
   it('threads AbortSignal and rejects immediately when pre-aborted across all API methods (F-04)', async () => {
@@ -635,6 +653,7 @@ describe('api client', () => {
             version: 6,
             instance_id: 'rocket.example.com',
             server_time: Math.floor(Date.now() / 1000),
+            pow_epoch: base64UrlEncode(new Uint8Array(16).fill(0x42)),
             oprf: {
               alg: 'rsa-3072-fdh-hkdf-sha256',
               key_id: keyId,

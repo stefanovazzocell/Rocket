@@ -148,8 +148,12 @@ func TestPoWAndReplayMap(t *testing.T) {
 	nsCfg := config.DefaultRocketNamespace()
 	nsCfg.PoW.GetBits = 8
 	nsHash := NSHash("rocket")
+	instHash := InstanceHash("rkt.one")
+	var pepper [32]byte
+	pepper[0] = 0x42
 	var keySlot [32]byte
 	now := int64(1797264000)
+	epochs := CandidatePoWEpochTokens(pepper, "rkt.one", now)
 
 	// Solve an 8-bit GET PoW.
 	var proof wire.PoWProof
@@ -158,7 +162,7 @@ func TestPoWAndReplayMap(t *testing.T) {
 	var digest [32]byte
 	for nonce := uint64(0); ; nonce++ {
 		proof.Nonce = nonce
-		d, err := VerifyPoW(nsHash, wire.PoWOpGet, keySlot, proof, 8, now)
+		d, err := VerifyPoW(nsHash, wire.PoWOpGet, keySlot, instHash, epochs, proof, 8, now)
 		if err == nil {
 			digest = d
 			break
@@ -174,8 +178,13 @@ func TestPoWAndReplayMap(t *testing.T) {
 		t.Fatalf("expected ErrPoWReplayed, got %v", err)
 	}
 
-	// Advancing time past window prunes buckets back to nil.
-	if err := rm.Check(now+300, wire.PoWOpGet, "rocket", rk, now+300); err != nil {
+	// Still retained within 300s window (at now+299).
+	if err := rm.Check(proof.TimestampSec, wire.PoWOpGet, "rocket", rk, now+299); err != ErrPoWReplayed {
+		t.Fatalf("expected proof still retained at now+299, got %v", err)
+	}
+
+	// Advancing time past 300s window prunes buckets back to nil.
+	if err := rm.Check(now+420, wire.PoWOpGet, "rocket", rk, now+420); err != nil {
 		t.Fatalf("Check after prune: %v", err)
 	}
 	if rm.buckets != nil {
@@ -239,8 +248,8 @@ func TestReplayMapPartitioningAndGetDegradation(t *testing.T) {
 		}
 	}
 
-	// Prune clears both live and 404 maps.
-	if err := rm.Check(now+300, wire.PoWOpGet, "rocket", 105, now+300); err != nil {
+	// Prune clears both live and 404 maps (past 300s window).
+	if err := rm.Check(now+420, wire.PoWOpGet, "rocket", 105, now+420); err != nil {
 		t.Fatalf("Check after prune: %v", err)
 	}
 	if rm.buckets != nil || rm.get404Buckets != nil {
@@ -251,8 +260,11 @@ func TestReplayMapPartitioningAndGetDegradation(t *testing.T) {
 func TestPoWDefensiveBounds(t *testing.T) {
 	nsCfg := config.DefaultRocketNamespace()
 	nsHash := NSHash("rocket")
+	instHash := InstanceHash("rkt.one")
+	var pepper [32]byte
 	var keySlot [32]byte
 	now := int64(1797264000)
+	epochs := CandidatePoWEpochTokens(pepper, "rkt.one", now)
 
 	if _, err := RequiredPoWBits(nsCfg, 0, 'X', 10); err == nil {
 		t.Fatal("expected error for invalid op in RequiredPoWBits")
@@ -265,15 +277,93 @@ func TestPoWDefensiveBounds(t *testing.T) {
 	}
 
 	validProof := wire.PoWProof{TimestampSec: now, SizeBucket: 10, Nonce: 0}
-	if _, err := VerifyPoW(nsHash, 'X', keySlot, validProof, 0, now); err == nil {
+	if _, err := VerifyPoW(nsHash, 'X', keySlot, instHash, epochs, validProof, 0, now); err == nil {
 		t.Fatal("expected error for invalid op in VerifyPoW")
 	}
-	if _, err := VerifyPoW(nsHash, wire.PoWOpPost, keySlot, validProof, -1, now); err == nil {
+	if _, err := VerifyPoW(nsHash, wire.PoWOpPost, keySlot, instHash, epochs, validProof, -1, now); err == nil {
 		t.Fatal("expected error for negative requiredBits in VerifyPoW")
 	}
+	if _, err := VerifyPoW(nsHash, wire.PoWOpPost, keySlot, instHash, nil, validProof, 0, now); err == nil {
+		t.Fatal("expected error for empty epochTokens in VerifyPoW")
+	}
 	badBucket := wire.PoWProof{TimestampSec: now, SizeBucket: 99, Nonce: 0}
-	if _, err := VerifyPoW(nsHash, wire.PoWOpPost, keySlot, badBucket, 0, now); err != ErrPoWInvalidBucket {
+	if _, err := VerifyPoW(nsHash, wire.PoWOpPost, keySlot, instHash, epochs, badBucket, 0, now); err != ErrPoWInvalidBucket {
 		t.Fatalf("expected ErrPoWInvalidBucket, got %v", err)
+	}
+}
+
+func TestPoWEpochTokenAndInstanceBinding(t *testing.T) {
+	var pepper, otherPepper [32]byte
+	pepper[0] = 0x11
+	otherPepper[0] = 0x22
+	nsHash := NSHash("rocket")
+	instA := "rkt.one"
+	instB := "other.example"
+	instHashA := InstanceHash(instA)
+	instHashB := InstanceHash(instB)
+	var keySlot [32]byte
+	keySlot[0] = 0x77
+
+	// Epoch boundary: 1797264000 is divisible by 300 (epoch 5990880).
+	base := int64(1797264000)
+	if base%wire.PoWEpochStepSec != 0 {
+		t.Fatalf("test base %d not aligned to 300s", base)
+	}
+	// Floor division check on negative timestamps.
+	if PoWEpoch(-1) != -1 || PoWEpoch(-300) != -1 || PoWEpoch(-301) != -2 {
+		t.Fatalf("unexpected negative PoWEpoch: -1->%d -300->%d -301->%d", PoWEpoch(-1), PoWEpoch(-300), PoWEpoch(-301))
+	}
+
+	solveWith := func(ts int64, instHash [8]byte, tok [wire.PoWEpochBytes]byte, bits int) wire.PoWProof {
+		for nonce := uint64(0); ; nonce++ {
+			p := wire.PoWProof{TimestampSec: ts, SizeBucket: 10, Nonce: nonce}
+			if _, err := VerifyPoW(nsHash, wire.PoWOpGet, keySlot, instHash, [][wire.PoWEpochBytes]byte{tok}, p, bits, ts); err == nil {
+				return p
+			}
+		}
+	}
+
+	// 1. Solve at end of epoch cur-1 (base - 10s), verify at base + 250s (within 300s window, previous epoch accepted).
+	prevEpoch := PoWEpoch(base - 10)
+	prevTok := PoWEpochToken(pepper, instA, prevEpoch)
+	proofPrev := solveWith(base-10, instHashA, prevTok, 10)
+
+	nowAfterRoll := base + 250 // diff = 260s <= 300s
+	if _, err := VerifyPoW(nsHash, wire.PoWOpGet, keySlot, instHashA, CandidatePoWEpochTokens(pepper, instA, nowAfterRoll), proofPrev, 10, nowAfterRoll); err != nil {
+		t.Fatalf("expected previous-epoch proof within 300s window to succeed, got %v", err)
+	}
+
+	// 2. Cross-instance rejection (same pepper, different instance_id).
+	if _, err := VerifyPoW(nsHash, wire.PoWOpGet, keySlot, instHashB, CandidatePoWEpochTokens(pepper, instB, nowAfterRoll), proofPrev, 10, nowAfterRoll); err != ErrPoWInsufficient {
+		t.Fatalf("expected ErrPoWInsufficient for cross-instance proof, got %v", err)
+	}
+
+	// 3. Wrong-epoch / wrong-pepper rejection.
+	if _, err := VerifyPoW(nsHash, wire.PoWOpGet, keySlot, instHashA, CandidatePoWEpochTokens(otherPepper, instA, nowAfterRoll), proofPrev, 10, nowAfterRoll); err != ErrPoWInsufficient {
+		t.Fatalf("expected ErrPoWInsufficient for wrong-epoch token, got %v", err)
+	}
+	staleEpochTok := PoWEpochToken(pepper, instA, PoWEpoch(base)-2)
+	proofStaleEpoch := solveWith(base, instHashA, staleEpochTok, 10)
+	if _, err := VerifyPoW(nsHash, wire.PoWOpGet, keySlot, instHashA, CandidatePoWEpochTokens(pepper, instA, base+10), proofStaleEpoch, 10, base+10); err != ErrPoWInsufficient {
+		t.Fatalf("expected ErrPoWInsufficient for cur-2 epoch token, got %v", err)
+	}
+
+	// 4. >300s expiry rejection (base - 10 verified at base + 291 -> 301s old -> ErrPoWExpired).
+	if _, err := VerifyPoW(nsHash, wire.PoWOpGet, keySlot, instHashA, CandidatePoWEpochTokens(pepper, instA, base+291), proofPrev, 10, base+291); err != ErrPoWExpired {
+		t.Fatalf("expected ErrPoWExpired at 301s age, got %v", err)
+	}
+
+	// 5. Future +30s lookahead includes cur+1 when now + 30 >= (cur+1)*300.
+	if got := len(CandidatePoWEpochTokens(pepper, instA, base+269)); got != 2 {
+		t.Fatalf("expected 2 candidate epochs at base+269, got %d", got)
+	}
+	if got := len(CandidatePoWEpochTokens(pepper, instA, base+270)); got != 3 {
+		t.Fatalf("expected 3 candidate epochs at base+270, got %d", got)
+	}
+	nextTok := PoWEpochToken(pepper, instA, PoWEpoch(base)+1)
+	proofNext := solveWith(base+300, instHashA, nextTok, 10)
+	if _, err := VerifyPoW(nsHash, wire.PoWOpGet, keySlot, instHashA, CandidatePoWEpochTokens(pepper, instA, base+275), proofNext, 10, base+275); err != nil {
+		t.Fatalf("expected cur+1 epoch proof within +30s clock skew to succeed, got %v", err)
 	}
 }
 

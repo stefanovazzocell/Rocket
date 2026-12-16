@@ -125,6 +125,10 @@ export interface SolvePowOptions {
   /** 32-byte lookup_key for object ops, or SHA-256(b) for OPRF. */
   keySlot: Uint8Array;
   bits: number;
+  /** Server `instance_id` from `/params` (hashed into `pow_input[63:71]`). */
+  instanceId: string;
+  /** 16-byte stateless HMAC `pow_epoch` token from `/params` (`pow_input[71:87]`). */
+  powEpoch: Uint8Array;
   /** Integer in [10..27]; must be 10 for GET, DELETE, OPRF. */
   sizeBucket?: number;
   /** `server_time - Math.floor(Date.now() / 1000)` from `/params`. */
@@ -150,7 +154,8 @@ export interface SolvePowAsyncOptions extends SolvePowOptions {
 }
 
 const POW_PREFIX = utf8Encode('rocket-v6-pow'); // 13 bytes
-const POW_INPUT_LEN = 71;
+export const POW_INPUT_LEN = 95;
+export const POW_EPOCH_LEN = 16;
 const REFRESH_INTERVAL_SEC = 30;
 
 /**
@@ -201,7 +206,10 @@ export function calculatePowBits(
 }
 
 /**
- * Builds the 71-byte Hashcash PoW input buffer.
+ * Builds the 95-byte Hashcash PoW input buffer:
+ * `[0:13]` "rocket-v6-pow" | `[13:21]` nsHash | `[21]` op | `[22:54]` keySlot |
+ * `[54:62]` timestampSec | `[62]` sizeBucket | `[63:71]` instanceHash |
+ * `[71:87]` powEpoch | `[87:95]` nonce.
  */
 export function buildPowInput(
   namespace: string,
@@ -209,6 +217,8 @@ export function buildPowInput(
   keySlot: Uint8Array,
   timestampSec: number,
   sizeBucket: number,
+  instanceId: string,
+  powEpoch: Uint8Array,
   nonce: bigint,
 ): Uint8Array<ArrayBuffer> {
   if (keySlot.byteLength !== 32) {
@@ -217,9 +227,16 @@ export function buildPowInput(
   if (!Number.isInteger(sizeBucket) || sizeBucket < 10 || sizeBucket > 27) {
     throw new Error(`sizeBucket must be an integer in [10..27], got ${sizeBucket}`);
   }
+  if (typeof instanceId !== 'string' || instanceId.trim().length === 0) {
+    throw new Error('instanceId must be a non-empty string');
+  }
+  if (powEpoch.byteLength !== POW_EPOCH_LEN) {
+    throw new Error(`powEpoch must be ${POW_EPOCH_LEN} bytes, got ${powEpoch.byteLength}`);
+  }
 
   const nsTag = op === 'O' ? '_oprf' : namespace;
   const nsHash = sha256Sync(utf8Encode(nsTag)).subarray(0, 8);
+  const instanceHash = sha256Sync(utf8Encode(instanceId)).subarray(0, 8);
 
   const buf = new Uint8Array(POW_INPUT_LEN);
   buf.set(POW_PREFIX, 0);
@@ -230,7 +247,9 @@ export function buildPowInput(
   const view = new DataView(buf.buffer);
   view.setBigUint64(54, BigInt(timestampSec), false);
   buf[62] = sizeBucket;
-  view.setBigUint64(63, nonce, false);
+  buf.set(instanceHash, 63);
+  buf.set(powEpoch, 71);
+  view.setBigUint64(87, nonce, false);
   return buf;
 }
 
@@ -268,6 +287,12 @@ export function solvePow(options: SolvePowOptions): PowSolution {
   if (!Number.isInteger(sizeBucket) || sizeBucket < 10 || sizeBucket > 27) {
     throw new Error(`sizeBucket must be an integer in [10..27], got ${sizeBucket}`);
   }
+  if (typeof options.instanceId !== 'string' || options.instanceId.trim().length === 0) {
+    throw new Error('instanceId must be a non-empty string');
+  }
+  if (options.powEpoch.byteLength !== POW_EPOCH_LEN) {
+    throw new Error(`powEpoch must be ${POW_EPOCH_LEN} bytes, got ${options.powEpoch.byteLength}`);
+  }
   if (!Number.isInteger(bits) || bits < 0 || bits > 256) {
     throw new Error(`Invalid PoW bits: ${bits}`);
   }
@@ -285,9 +310,18 @@ export function solvePow(options: SolvePowOptions): PowSolution {
     };
   }
 
-  const input = buildPowInput(options.namespace, options.op, options.keySlot, timestampSec, sizeBucket, 0n);
+  const input = buildPowInput(
+    options.namespace,
+    options.op,
+    options.keySlot,
+    timestampSec,
+    sizeBucket,
+    options.instanceId,
+    options.powEpoch,
+    0n,
+  );
 
-  // Pre-allocate 128-byte padded SHA-256 buffer for the fixed 71-byte input (2 blocks).
+  // Pre-allocate 128-byte padded SHA-256 buffer for the fixed 95-byte input (2 blocks).
   const padded = new Uint8Array(128);
   padded.set(input, 0);
   padded[POW_INPUT_LEN] = 0x80;
@@ -324,7 +358,7 @@ export function solvePow(options: SolvePowOptions): PowSolution {
     }
     checked++;
 
-    paddedView.setBigUint64(63, nonce, false);
+    paddedView.setBigUint64(87, nonce, false);
 
     state.set(SHA256_IV);
     sha256CompressBlock(state, paddedView, 0, w);
@@ -383,6 +417,8 @@ export async function solvePowAsync(options: SolvePowAsyncOptions): Promise<PowS
     op: options.op,
     keySlot: options.keySlot,
     bits: options.bits,
+    instanceId: options.instanceId,
+    powEpoch: options.powEpoch,
     ...(options.sizeBucket !== undefined ? { sizeBucket: options.sizeBucket } : {}),
     ...(options.clockOffsetSec !== undefined ? { clockOffsetSec: options.clockOffsetSec } : {}),
     ...(options.onProgress ? { reportProgress: true } : {}),

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,6 +68,7 @@ type ParamsResponse struct {
 	Version    int             `json:"version"`
 	InstanceID string          `json:"instance_id"`
 	ServerTime int64           `json:"server_time"`
+	PoWEpoch   string          `json:"pow_epoch"`
 	OPRF       OPRFParams      `json:"oprf"`
 	Namespace  NamespacePolicy `json:"namespace"`
 }
@@ -75,6 +77,7 @@ type ParamsResponse struct {
 type NamespaceSession struct {
 	Params      ParamsResponse
 	OPRFKey     *OPRFKey
+	PoWEpoch    [PoWEpochBytes]byte
 	ClockOffset int64
 }
 
@@ -175,6 +178,16 @@ func (c *Client) GetParams(ctx context.Context, ns string) (*NamespaceSession, e
 		return nil, fmt.Errorf("rocket: server PoW difficulty exceeds client maximum of %d bits", maxPoW)
 	}
 
+	if len(params.PoWEpoch) != PoWEpochB64Len {
+		return nil, fmt.Errorf("rocket: invalid pow_epoch length %d (want %d)", len(params.PoWEpoch), PoWEpochB64Len)
+	}
+	rawEpoch, err := base64.RawURLEncoding.Strict().DecodeString(params.PoWEpoch)
+	if err != nil || len(rawEpoch) != PoWEpochBytes {
+		return nil, fmt.Errorf("rocket: invalid pow_epoch encoding")
+	}
+	var powEpoch [PoWEpochBytes]byte
+	copy(powEpoch[:], rawEpoch)
+
 	oprfKey, err := ParseAndVerifyOPRFKey(params.OPRF.KeyID, params.OPRF.NB64, params.OPRF.E, params.OPRF.CoprimeProof)
 	if err != nil {
 		return nil, err
@@ -183,6 +196,7 @@ func (c *Client) GetParams(ctx context.Context, ns string) (*NamespaceSession, e
 	return &NamespaceSession{
 		Params:      params,
 		OPRFKey:     oprfKey,
+		PoWEpoch:    powEpoch,
 		ClockOffset: params.ServerTime - time.Now().Unix(),
 	}, nil
 }
@@ -209,7 +223,7 @@ func (c *Client) EvaluateOPRF(ctx context.Context, session *NamespaceSession, pr
 
 	if session.Params.OPRF.PoWBits > 0 {
 		keySlot := sha256.Sum256(blindState.Blinded[:])
-		powHeader, err := SolvePoW(ctx, session.Params.Namespace.Name, PoWOpOPRF, keySlot, PoWMinSizeBucket, session.Params.OPRF.PoWBits, session.Now)
+		powHeader, err := SolvePoW(ctx, session.Params.Namespace.Name, PoWOpOPRF, keySlot, PoWMinSizeBucket, session.Params.OPRF.PoWBits, session.Params.InstanceID, session.PoWEpoch, session.Now)
 		if err != nil {
 			return out, err
 		}
@@ -276,7 +290,7 @@ func (c *Client) CreateObject(ctx context.Context, session *NamespaceSession, ke
 	if err != nil {
 		return 0, err
 	}
-	powHeader, err := SolvePoW(ctx, ns, PoWOpPost, keys.LookupKey, bucket, diff, session.Now)
+	powHeader, err := SolvePoW(ctx, ns, PoWOpPost, keys.LookupKey, bucket, diff, session.Params.InstanceID, session.PoWEpoch, session.Now)
 	if err != nil {
 		return 0, err
 	}
@@ -332,7 +346,7 @@ func (c *Client) PutObject(ctx context.Context, session *NamespaceSession, keys 
 	if err != nil {
 		return false, 0, err
 	}
-	powHeader, err := SolvePoW(ctx, ns, PoWOpPut, keys.LookupKey, bucket, diff, session.Now)
+	powHeader, err := SolvePoW(ctx, ns, PoWOpPut, keys.LookupKey, bucket, diff, session.Params.InstanceID, session.PoWEpoch, session.Now)
 	if err != nil {
 		return false, 0, err
 	}
@@ -392,7 +406,7 @@ func (c *Client) getObjectCapped(ctx context.Context, session *NamespaceSession,
 	if err != nil {
 		return nil, err
 	}
-	powHeader, err := SolvePoW(ctx, ns, PoWOpGet, keys.LookupKey, PoWMinSizeBucket, diff, session.Now)
+	powHeader, err := SolvePoW(ctx, ns, PoWOpGet, keys.LookupKey, PoWMinSizeBucket, diff, session.Params.InstanceID, session.PoWEpoch, session.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -441,7 +455,7 @@ func (c *Client) DeleteObject(ctx context.Context, session *NamespaceSession, ke
 	if err != nil {
 		return err
 	}
-	powHeader, err := SolvePoW(ctx, ns, PoWOpDelete, keys.LookupKey, PoWMinSizeBucket, diff, session.Now)
+	powHeader, err := SolvePoW(ctx, ns, PoWOpDelete, keys.LookupKey, PoWMinSizeBucket, diff, session.Params.InstanceID, session.PoWEpoch, session.Now)
 	if err != nil {
 		return err
 	}

@@ -16,7 +16,7 @@ See [config.example.json](../config.example.json) for a sample JSON file.
 | LISTEN_ADDR | listen_addr | string | :8080 | TCP address and port for the HTTP or HTTPS server. |
 | DATA_DIR | data_dir | string | ./data | Directory for sharded blobs and metadata. Containerfile sets /data. |
 | STATIC_DIR | static_dir | string | empty | Optional directory of static web files. Disabled when empty. Container images set /web; set STATIC_DIR="" for API-only mode. |
-| INSTANCE_ID | instance_id | string | rocket.local | Public instance identifier returned by params and bound into Argon2id KDF, OPRF FDH, and master key derivation. |
+| INSTANCE_ID | instance_id | string | rkt.one | Public instance identifier returned by params and bound into Argon2id KDF, OPRF FDH, PoW input, and master key derivation. |
 | PERSIST_MODE | persist_mode | string | ephemeral | Storage mode: ephemeral or durable (case-insensitive). |
 | FORCE_EPHEMERAL_WIPE | force_ephemeral_wipe | bool | false | When true, ephemeral mode wipes a DATA_DIR that contains a durable meta.log file. |
 | CORS_ORIGINS | cors_origins | string or array | empty | Comma-separated origins in env, or a JSON string array. |

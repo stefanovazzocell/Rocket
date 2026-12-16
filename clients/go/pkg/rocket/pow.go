@@ -12,7 +12,9 @@ import (
 )
 
 const (
-	PoWInputLen      = 71
+	PoWInputLen      = 95
+	PoWEpochBytes    = 16
+	PoWEpochB64Len   = 22
 	PoWMinSizeBucket = 10
 	PoWMaxSizeBucket = 27
 
@@ -87,8 +89,8 @@ func (p PoWPolicy) Difficulty(op byte, sizeBucket int, oprfPoWBits int) (int, er
 	}
 }
 
-// BuildPoWInput constructs the 71-byte Hashcash challenge input.
-func BuildPoWInput(ns string, op byte, keySlot [32]byte, timestampSec int64, sizeBucket int, nonce uint64) ([PoWInputLen]byte, error) {
+// BuildPoWInput constructs the 95-byte Hashcash challenge input.
+func BuildPoWInput(ns string, op byte, keySlot [32]byte, timestampSec int64, sizeBucket int, instanceID string, powEpoch [PoWEpochBytes]byte, nonce uint64) ([PoWInputLen]byte, error) {
 	var buf [PoWInputLen]byte
 	if sizeBucket < PoWMinSizeBucket || sizeBucket > PoWMaxSizeBucket {
 		return buf, fmt.Errorf("rocket: size_bucket %d out of range [%d..%d]", sizeBucket, PoWMinSizeBucket, PoWMaxSizeBucket)
@@ -98,6 +100,7 @@ func BuildPoWInput(ns string, op byte, keySlot [32]byte, timestampSec int64, siz
 		targetNS = "_oprf"
 	}
 	nsSum := sha256.Sum256([]byte(targetNS))
+	instSum := sha256.Sum256([]byte(instanceID))
 
 	copy(buf[0:13], "rocket-v6-pow")
 	copy(buf[13:21], nsSum[:8])
@@ -105,7 +108,9 @@ func BuildPoWInput(ns string, op byte, keySlot [32]byte, timestampSec int64, siz
 	copy(buf[22:54], keySlot[:])
 	binary.BigEndian.PutUint64(buf[54:62], uint64(timestampSec))
 	buf[62] = byte(sizeBucket)
-	binary.BigEndian.PutUint64(buf[63:71], nonce)
+	copy(buf[63:71], instSum[:8])
+	copy(buf[71:87], powEpoch[:])
+	binary.BigEndian.PutUint64(buf[87:95], nonce)
 	return buf, nil
 }
 
@@ -127,9 +132,9 @@ func FormatPoWHeader(timestampSec int64, sizeBucket int, nonce uint64) string {
 	return fmt.Sprintf("%d.%d.%x", timestampSec, sizeBucket, nonce)
 }
 
-// SolvePoW finds a nonce whose 71-byte Hashcash SHA-256 digest has at least difficultyBits leading zero bits.
+// SolvePoW finds a nonce whose 95-byte Hashcash SHA-256 digest has at least difficultyBits leading zero bits.
 // nowFn supplies the current server-synced Unix timestamp in seconds (if nil, time.Now().Unix() is used).
-func SolvePoW(ctx context.Context, ns string, op byte, keySlot [32]byte, sizeBucket, difficultyBits int, nowFn func() int64) (string, error) {
+func SolvePoW(ctx context.Context, ns string, op byte, keySlot [32]byte, sizeBucket, difficultyBits int, instanceID string, powEpoch [PoWEpochBytes]byte, nowFn func() int64) (string, error) {
 	if difficultyBits < 0 || difficultyBits > 256 {
 		return "", fmt.Errorf("rocket: invalid PoW difficulty %d", difficultyBits)
 	}
@@ -138,7 +143,7 @@ func SolvePoW(ctx context.Context, ns string, op byte, keySlot [32]byte, sizeBuc
 	}
 
 	ts := nowFn()
-	buf, err := BuildPoWInput(ns, op, keySlot, ts, sizeBucket, 0)
+	buf, err := BuildPoWInput(ns, op, keySlot, ts, sizeBucket, instanceID, powEpoch, 0)
 	if err != nil {
 		return "", err
 	}
@@ -169,7 +174,7 @@ func SolvePoW(ctx context.Context, ns string, op byte, keySlot [32]byte, sizeBuc
 			}
 		}
 
-		binary.BigEndian.PutUint64(buf[63:71], nonce)
+		binary.BigEndian.PutUint64(buf[87:95], nonce)
 		sum := sha256.Sum256(buf[:])
 		if LeadingZeroBits(sum) >= difficultyBits {
 			return FormatPoWHeader(ts, sizeBucket, nonce), nil

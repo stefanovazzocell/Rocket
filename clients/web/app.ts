@@ -738,6 +738,8 @@ async function deriveKeysForShareId(
         op: 'O',
         keySlot,
         bits: params.oprfKey.powBits,
+        instanceId: params.instanceId,
+        powEpoch: params.powEpoch,
         sizeBucket: 10,
         clockOffsetSec: params.clockOffsetSec,
         onProgress: onOprfPowProgress ?? (({ hashes, expected }) => {
@@ -918,6 +920,8 @@ async function loadShare(rawId: string): Promise<void> {
       op: 'G',
       keySlot: keys.lookupKey,
       bits: powBits,
+      instanceId: params.instanceId,
+      powEpoch: params.powEpoch,
       sizeBucket: 10,
       clockOffsetSec: params.clockOffsetSec,
       onProgress: ({ hashes, expected }) => {
@@ -1355,6 +1359,8 @@ async function handleDeleteSubmit(e: SubmitEvent): Promise<void> {
       op: 'D',
       keySlot: keys.lookupKey,
       bits: powBits,
+      instanceId: params.instanceId,
+      powEpoch: params.powEpoch,
       sizeBucket: 10,
       clockOffsetSec: params.clockOffsetSec,
       onProgress: ({ hashes, expected }) => {

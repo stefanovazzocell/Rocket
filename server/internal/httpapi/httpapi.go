@@ -4,6 +4,7 @@ package httpapi
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -315,6 +316,7 @@ type paramsResponse struct {
 	Version    int                   `json:"version"`
 	InstanceID string                `json:"instance_id"`
 	ServerTime int64                 `json:"server_time"`
+	PoWEpoch   string                `json:"pow_epoch"`
 	OPRF       oprfParamsPayload     `json:"oprf"`
 	Namespace  namespaceParamsOutput `json:"namespace"`
 }
@@ -348,10 +350,13 @@ func (s *Server) handleParams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	now := s.nowFunc()
+	epochTok := crypto.PoWEpochToken(s.secrets.ServerPepper, s.cfg.InstanceID, crypto.PoWEpoch(now))
 	resp := paramsResponse{
 		Version:    int(wire.Version),
 		InstanceID: s.cfg.InstanceID,
-		ServerTime: jitteredRoundedTime(s.nowFunc()),
+		ServerTime: jitteredRoundedTime(now),
+		PoWEpoch:   base64.RawURLEncoding.EncodeToString(epochTok[:]),
 		OPRF: oprfParamsPayload{
 			Alg:          oprfAlgName,
 			KeyID:        s.oprf.KeyID(),
@@ -421,7 +426,7 @@ func (s *Server) handleOPRF(w http.ResponseWriter, r *http.Request) {
 		}
 		keySlot := sha256.Sum256(body)
 		now = s.nowFunc()
-		digest, err := crypto.VerifyPoW(crypto.NSHash(oprfNamespace), wire.PoWOpOPRF, keySlot, proof, s.cfg.OPRFPoWBits, now)
+		digest, err := crypto.VerifyPoW(crypto.NSHash(oprfNamespace), wire.PoWOpOPRF, keySlot, crypto.InstanceHash(s.cfg.InstanceID), s.powEpochTokens(now), proof, s.cfg.OPRFPoWBits, now)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
@@ -491,7 +496,7 @@ func (s *Server) handleGetObject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	digest, err := crypto.VerifyPoW(crypto.NSHash(ns), wire.PoWOpGet, lookupKey, proof, reqBits, now)
+	digest, err := crypto.VerifyPoW(crypto.NSHash(ns), wire.PoWOpGet, lookupKey, crypto.InstanceHash(s.cfg.InstanceID), s.powEpochTokens(now), proof, reqBits, now)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
@@ -700,7 +705,7 @@ func (s *Server) handleWriteObject(w http.ResponseWriter, r *http.Request, isPut
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
-		digest, err := crypto.VerifyPoW(crypto.NSHash(ns), op, lookupKey, proof, reqBits, now)
+		digest, err := crypto.VerifyPoW(crypto.NSHash(ns), op, lookupKey, crypto.InstanceHash(s.cfg.InstanceID), s.powEpochTokens(now), proof, reqBits, now)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
@@ -962,7 +967,7 @@ func (s *Server) handleDeleteObject(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
-		digest, err := crypto.VerifyPoW(crypto.NSHash(ns), wire.PoWOpDelete, lookupKey, proof, reqBits, now)
+		digest, err := crypto.VerifyPoW(crypto.NSHash(ns), wire.PoWOpDelete, lookupKey, crypto.InstanceHash(s.cfg.InstanceID), s.powEpochTokens(now), proof, reqBits, now)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
@@ -1007,6 +1012,10 @@ func minTime(a, b time.Time) time.Time {
 		return a
 	}
 	return b
+}
+
+func (s *Server) powEpochTokens(now int64) [][wire.PoWEpochBytes]byte {
+	return crypto.CandidatePoWEpochTokens(s.secrets.ServerPepper, s.cfg.InstanceID, now)
 }
 
 func (s *Server) writeReplayError(w http.ResponseWriter, err error) {

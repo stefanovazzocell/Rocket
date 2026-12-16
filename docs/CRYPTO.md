@@ -216,7 +216,7 @@ The server treats the entire client ciphertext as an opaque byte stream (client_
 
 ### Challenge input
 
-The client syncs `clock_offset = server_time - Math.floor(Date.now() / 1000)` once from `GET /v1/ns/{ns}/params`. Proof-of-work runs in a Web Worker using synchronous pure-JavaScript or WebAssembly SHA-256 (never async `crypto.subtle.digest` in a loop).
+The client syncs `clock_offset = server_time - Math.floor(Date.now() / 1000)` and fetches `pow_epoch` (16 bytes, 22-char unpadded base64url) from `GET /v1/ns/{ns}/params`. Proof-of-work runs in a Web Worker using synchronous pure-JavaScript or WebAssembly SHA-256 (never async `crypto.subtle.digest` in a loop).
 
 ```text
 pow_input = "rocket-v6-pow"          // 13 bytes
@@ -225,14 +225,25 @@ pow_input = "rocket-v6-pow"          // 13 bytes
          || key_slot[32]             // lookup_key[32] for object ops; SHA-256(b) for OPRF
          || uint64be(timestamp_sec)  // 1-second Unix timestamp
          || size_bucket[1]           // integer in [10..27]; 10 for GET, DELETE, OPRF
+         || instance_hash[8]         // SHA-256(UTF8(instance_id))[0:8]
+         || pow_epoch[16]            // stateless rotating 300s HMAC epoch token
          || uint64be(nonce)          // 8 bytes
-// Fixed length: 71 bytes
+// Fixed length: 95 bytes (fits in 2 SHA-256 blocks: 95 + 9 = 104 <= 128)
+```
+
+The server derives `pow_epoch` statelessly for `epoch = floor(now / 300)`:
+
+```text
+pow_epoch(epoch) = HMAC-SHA256(
+                     server_pepper,
+                     "rocket-v6-pow-epoch:" || UTF8(instance_id) || 0x00 || uint64be(epoch)
+                   )[0:16]
 ```
 
 ### Difficulty formula and time window
 
-- Verification equation: Compute `H = SHA-256(pow_input)` (32 bytes) and verify that `H` has at least `required_bits` leading zero bits counted MSB-first (i.e., the first `floor(required_bits / 8)` bytes are `0x00`, and the top `required_bits mod 8` bits of byte `floor(required_bits / 8)` are `0`).
-- Time window: `timestamp_sec` must fall within `[now - 120, now + 30]` seconds. While solving a heavy DELETE proof, the client refreshes `timestamp_sec` every 30 seconds (Hashcash is memoryless so no work is lost). `server_time` from params includes ±5s jitter and 10s rounding, which stays well inside this 150-second window.
+- Verification equation: Compute `H = SHA-256(pow_input)` (32 bytes) and verify that `H` has at least `required_bits` leading zero bits counted MSB-first (i.e., the first `floor(required_bits / 8)` bytes are `0x00`, and the top `required_bits mod 8` bits of byte `floor(required_bits / 8)` are `0`). At verification time `now`, the server checks candidate epochs `cur = floor(now / 300)`, `cur - 1`, and `cur + 1` (when `now + 30 >= (cur + 1) * 300`), accepting if any candidate epoch matches and recording that matching digest in the replay map.
+- Time window: `timestamp_sec` must fall within `[now - 300, now + 30]` seconds. While solving a heavy DELETE proof, the client refreshes `timestamp_sec` every 30 seconds (Hashcash is memoryless so no work is lost). `server_time` from params includes ±5s jitter and 10s rounding, which stays well inside this 330-second window.
 - Size bucket: `size_bucket` must be an integer in `10..27` (reject values outside this range) and must equal `10` for `G`, `D`, and `O` operations. For `POST` and `PUT`, `http.MaxBytesReader` enforces `body_bytes <= min(2^size_bucket, ns.max_object_bytes)`.
 - Exact difficulty formula for Rocket defaults:
   - GET: `get_bits` (default 16, about 50 to 150 ms on mobile).
@@ -243,9 +254,9 @@ pow_input = "rocket-v6-pow"          // 13 bytes
 
 ### Rotating replay map (uint64)
 
-To block replay of valid proofs within the 150-second window, the server maintains partitioned rotating per-minute maps keyed by the last 8 bytes of the valid proof digest, `uint64(H[24:32])`. This preserves all 64 bits of uniform entropy, unlike `H[0:8]` which starts with 16 to 24 zero bits.
+To block replay of valid proofs within the 330-second window, the server maintains partitioned rotating per-minute maps keyed by the last 8 bytes of the valid proof digest, `uint64(H[24:32])`. This preserves all 64 bits of uniform entropy, unlike `H[0:8]` which starts with 16 to 24 zero bits.
 
-- Active buckets and partitioning: Keyed by `floor(timestamp_sec / 60)`, keeping the 4 active minute buckets covering `[now - 120, now + 30]`. Replay maps are partitioned by operation class (mutating/OPRF vs GET) so high-volume GET traffic cannot evict or block mutating operations. When a minute rolls over, the oldest map is dropped in constant time.
+- Active buckets and partitioning: Keyed by `floor(timestamp_sec / 60)`, keeping the active minute buckets covering `[now - 300, now + 30]`. Replay maps are partitioned by operation class (mutating/OPRF vs GET) so high-volume GET traffic cannot evict or block mutating operations. When a minute rolls over, expired maps are dropped in constant time.
 - Coverage and 404 isolation: Applies to all proof-of-work operations (`G`, `P`, `U`, `D`, and `O` when `pow_bits > 0`). For `GET`, live-object hits are recorded in the GET replay map, while `GET` 404 misses are tracked in a separate bounded 404 ring/LRU so 404 floods cannot fill the live replay map while still blocking rapid 404 PoW replay.
-- Memory bound, graceful degradation, and idle footprint: Each minute bucket is capped at 100,000 entries (about 2.4 MB max). The `G`, `P`, and `D` replay partitions use bounded ring eviction on saturation (never returning `503`, since `POST` replay hits `409 Conflict` and `DELETE` replay is idempotent); `U` and `O` partitions return `503 Service Unavailable` if their bucket is full. When idle, all maps stay nil and consume 0 bytes.
+- Memory bound, graceful degradation, and idle footprint: Each minute bucket is capped at 100,000 entries (about 2.4 MB max). All replay partitions (`G`, `P`, `U`, `D`, and `O`) use bounded ring eviction on saturation so bucket saturation never causes a global `503` blackout. When idle, all maps stay nil and consume 0 bytes.
 - Collision math: At the 100,000-entry per-minute bucket cap, a 64-bit key has a birthday collision probability near `2.7 * 10^-10` (`100,000^2 / (2 * 2^64)`), and below `10^-15` at typical server traffic levels.

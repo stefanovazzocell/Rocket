@@ -45,26 +45,38 @@ describe('pow', () => {
     assert.equal(calculatePowBits('O', policy, 10, 12), 12);
   });
 
-  it('solves a 10-bit Hashcash PoW and verifies the 71-byte input digest', async () => {
+  it('solves a 10-bit Hashcash PoW and verifies the 95-byte input digest', async () => {
     const keySlot = await sha256(utf8Encode('test-key'));
+    const instanceId = 'rkt.one';
+    const powEpoch = new Uint8Array(16).fill(0xab);
     const sol = solvePow({
       namespace: 'rocket',
       op: 'G',
       keySlot,
       bits: 10,
+      instanceId,
+      powEpoch,
       sizeBucket: 10,
       clockOffsetSec: 0,
     });
 
     assert.match(sol.header, /^\d+\.10\.[0-9a-f]{1,16}$/);
-    const input = buildPowInput('rocket', 'G', keySlot, sol.timestampSec, sol.sizeBucket, sol.nonce);
-    assert.equal(input.byteLength, 71);
+    const input = buildPowInput('rocket', 'G', keySlot, sol.timestampSec, sol.sizeBucket, instanceId, powEpoch, sol.nonce);
+    assert.equal(input.byteLength, 95);
     const digest = await sha256(input);
     assert.equal(hasLeadingZeroBits(digest, 10), true);
+
+    // Changing instanceId or powEpoch changes the input digest (blocks cross-instance / wrong-epoch replay)
+    const otherInstInput = buildPowInput('rocket', 'G', keySlot, sol.timestampSec, sol.sizeBucket, 'other.example', powEpoch, sol.nonce);
+    assert.ok(otherInstInput.some((b, i) => b !== input[i]));
+    const otherEpochInput = buildPowInput('rocket', 'G', keySlot, sol.timestampSec, sol.sizeBucket, instanceId, new Uint8Array(16).fill(0xcd), sol.nonce);
+    assert.ok(otherEpochInput.some((b, i) => b !== input[i]));
   });
 
   it('solvePowAsync supports workerFactory and terminates worker on completion and AbortSignal', async () => {
     const keySlot = await sha256(utf8Encode('async-pow-key'));
+    const instanceId = 'rkt.one';
+    const powEpoch = new Uint8Array(16).fill(0x22);
     let terminatedCount = 0;
 
     const okFactory = () => {
@@ -89,6 +101,8 @@ describe('pow', () => {
       op: 'G',
       keySlot,
       bits: 8,
+      instanceId,
+      powEpoch,
       workerFactory: okFactory,
     });
     assert.match(sol.header, /^\d+\.10\.[0-9a-f]{1,16}$/);
@@ -121,6 +135,8 @@ describe('pow', () => {
       op: 'G',
       keySlot,
       bits: 8,
+      instanceId,
+      powEpoch,
       workerFactory: progressFactory,
       onProgress: (p) => {
         if (p.hashes === 65536 && p.expected === 256) sawProgress = true;
@@ -151,6 +167,8 @@ describe('pow', () => {
       op: 'D',
       keySlot,
       bits: 24,
+      instanceId,
+      powEpoch,
       signal: ac.signal,
       workerFactory: slowFactory,
     });
@@ -159,19 +177,29 @@ describe('pow', () => {
     assert.equal(terminatedCount, 3);
   });
 
-  it('validates keySlot/sizeBucket and samples random 64-bit nonce when bits === 0', async () => {
+  it('validates keySlot/sizeBucket/instanceId/powEpoch and samples random 64-bit nonce when bits === 0', async () => {
     const keySlot = await sha256(utf8Encode('zero-bits-key'));
+    const instanceId = 'rkt.one';
+    const powEpoch = new Uint8Array(16).fill(0x33);
     assert.throws(
-      () => solvePow({ namespace: 'rocket', op: 'G', keySlot: new Uint8Array(16), bits: 0 }),
+      () => solvePow({ namespace: 'rocket', op: 'G', keySlot: new Uint8Array(16), bits: 0, instanceId, powEpoch }),
       /keySlot must be 32 bytes/,
     );
     assert.throws(
-      () => solvePow({ namespace: 'rocket', op: 'P', keySlot, bits: 0, sizeBucket: 9 }),
+      () => solvePow({ namespace: 'rocket', op: 'P', keySlot, bits: 0, instanceId, powEpoch, sizeBucket: 9 }),
       /sizeBucket must be an integer/,
     );
+    assert.throws(
+      () => solvePow({ namespace: 'rocket', op: 'G', keySlot, bits: 0, instanceId: '  ', powEpoch }),
+      /instanceId must be a non-empty string/,
+    );
+    assert.throws(
+      () => solvePow({ namespace: 'rocket', op: 'G', keySlot, bits: 0, instanceId, powEpoch: new Uint8Array(8) }),
+      /powEpoch must be 16 bytes/,
+    );
 
-    const s1 = solvePow({ namespace: 'rocket', op: 'G', keySlot, bits: 0 });
-    const s2 = solvePow({ namespace: 'rocket', op: 'G', keySlot, bits: 0 });
+    const s1 = solvePow({ namespace: 'rocket', op: 'G', keySlot, bits: 0, instanceId, powEpoch });
+    const s2 = solvePow({ namespace: 'rocket', op: 'G', keySlot, bits: 0, instanceId, powEpoch });
     assert.match(s1.header, /^\d+\.10\.[0-9a-f]{1,16}$/);
     assert.notEqual(s1.nonce, s2.nonce);
   });

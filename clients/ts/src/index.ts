@@ -44,6 +44,8 @@ export {
 } from './oprf.ts';
 
 export {
+  POW_EPOCH_LEN,
+  POW_INPUT_LEN,
   buildPowInput,
   calculatePowBits,
   hasLeadingZeroBits,

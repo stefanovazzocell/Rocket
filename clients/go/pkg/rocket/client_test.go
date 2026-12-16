@@ -3,6 +3,7 @@ package rocket
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"math/big"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 )
+
+var testPoWEpochB64 = base64.RawURLEncoding.EncodeToString([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
 
 func TestClientEndToEndMockServer(t *testing.T) {
 	priv, keyID, nB64, proofs := makeTestOPRFKey(t)
@@ -26,6 +29,7 @@ func TestClientEndToEndMockServer(t *testing.T) {
 			Version:    6,
 			InstanceID: "test.rocket.local",
 			ServerTime: time.Now().Unix(),
+			PoWEpoch:   testPoWEpochB64,
 			OPRF: OPRFParams{
 				Alg:          "rsa-3072-fdh-hkdf-sha256",
 				KeyID:        keyID,
@@ -166,6 +170,7 @@ func TestGetParamsNamespaceMismatchRejected(t *testing.T) {
 			Version:    6,
 			InstanceID: "test.rocket.local",
 			ServerTime: time.Now().Unix(),
+			PoWEpoch:   testPoWEpochB64,
 			OPRF: OPRFParams{
 				Alg:          "rsa-3072-fdh-hkdf-sha256",
 				KeyID:        keyID,
@@ -228,6 +233,7 @@ func TestGetParamsInstanceIDValidationAndObjectCeiling(t *testing.T) {
 			Version:    6,
 			InstanceID: "real.rocket",
 			ServerTime: time.Now().Unix(),
+			PoWEpoch:   testPoWEpochB64,
 			OPRF: OPRFParams{
 				Alg:          "rsa-3072-fdh-hkdf-sha256",
 				KeyID:        keyID,
@@ -288,6 +294,7 @@ func TestGetParamsPoWBitCap(t *testing.T) {
 					Version:    6,
 					InstanceID: "cap.rocket",
 					ServerTime: time.Now().Unix(),
+					PoWEpoch:   testPoWEpochB64,
 					OPRF: OPRFParams{
 						Alg:          "rsa-3072-fdh-hkdf-sha256",
 						KeyID:        keyID,
@@ -315,5 +322,41 @@ func TestGetParamsPoWBitCap(t *testing.T) {
 				t.Fatalf("unexpected error for %s: %v", tc.name, err)
 			}
 		})
+	}
+}
+
+func TestGetParamsPoWEpochValidation(t *testing.T) {
+	_, keyID, nB64, proofs := makeTestOPRFKey(t)
+	badEpochs := []string{
+		"",
+		"short",
+		testPoWEpochB64 + "==",
+		"AAAAAAAAAAAAAAAAAAAAA!", // invalid base64url char
+		"AAAAAAAAAAAAAAAAAAAAAB", // non-zero trailing unused bits (non-canonical)
+	}
+	for _, bad := range badEpochs {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			resp := ParamsResponse{
+				Version:    6,
+				InstanceID: "rkt.one",
+				ServerTime: time.Now().Unix(),
+				PoWEpoch:   bad,
+				OPRF: OPRFParams{
+					Alg:          "rsa-3072-fdh-hkdf-sha256",
+					KeyID:        keyID,
+					NB64:         nB64,
+					E:            OPRFExponent,
+					CoprimeProof: proofs,
+				},
+				Namespace: NamespacePolicy{Name: "rocket"},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		}))
+		client := NewClient(srv.URL)
+		if _, err := client.GetParams(t.Context(), "rocket"); err == nil {
+			t.Fatalf("expected error for invalid pow_epoch %q", bad)
+		}
+		srv.Close()
 	}
 }

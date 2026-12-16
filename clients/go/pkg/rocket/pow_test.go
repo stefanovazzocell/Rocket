@@ -65,9 +65,13 @@ func TestSizeBucketAndDifficulty(t *testing.T) {
 func TestSolvePoW(t *testing.T) {
 	var keySlot [32]byte
 	keySlot[0] = 0x42
+	var powEpoch [PoWEpochBytes]byte
+	for i := range powEpoch {
+		powEpoch[i] = byte(i + 1)
+	}
 	fixedNow := func() int64 { return 1797264000 }
 
-	hdr, err := SolvePoW(context.Background(), "rocket", PoWOpGet, keySlot, 10, 12, fixedNow)
+	hdr, err := SolvePoW(context.Background(), "rocket", PoWOpGet, keySlot, 10, 12, "rkt.one", powEpoch, fixedNow)
 	if err != nil {
 		t.Fatalf("SolvePoW: %v", err)
 	}
@@ -88,9 +92,12 @@ func TestSolvePoW(t *testing.T) {
 		t.Fatalf("unexpected nonce in %q", hdr)
 	}
 
-	input, err := BuildPoWInput("rocket", PoWOpGet, keySlot, ts, bucket, nonce)
+	input, err := BuildPoWInput("rocket", PoWOpGet, keySlot, ts, bucket, "rkt.one", powEpoch, nonce)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(input) != 95 {
+		t.Fatalf("expected 95-byte PoW input, got %d", len(input))
 	}
 	sum := sha256.Sum256(input[:])
 	if LeadingZeroBits(sum) < 12 {

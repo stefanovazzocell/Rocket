@@ -70,15 +70,18 @@ func setupTestServer(t *testing.T, allowPut bool) (*Server, *httptest.Server) {
 	return srv, ts
 }
 
-func solvePoWHeader(ns string, op byte, keySlot [32]byte, bucket int, bits int, now int64) string {
+func solvePoWHeader(srv *Server, ns string, op byte, keySlot [32]byte, bucket int, bits int, now int64) string {
 	nsHash := crypto.NSHash(ns)
+	instHash := crypto.InstanceHash(srv.cfg.InstanceID)
+	epochTok := crypto.PoWEpochToken(srv.secrets.ServerPepper, srv.cfg.InstanceID, crypto.PoWEpoch(now))
+	epochs := [][wire.PoWEpochBytes]byte{epochTok}
 	for nonce := uint64(0); ; nonce++ {
 		proof := wire.PoWProof{
 			TimestampSec: now,
 			SizeBucket:   bucket,
 			Nonce:        nonce,
 		}
-		if _, err := crypto.VerifyPoW(nsHash, op, keySlot, proof, bits, now); err == nil {
+		if _, err := crypto.VerifyPoW(nsHash, op, keySlot, instHash, epochs, proof, bits, now); err == nil {
 			return fmt.Sprintf("%d.%d.%x", now, bucket, nonce)
 		}
 	}
@@ -119,8 +122,11 @@ func TestParamsOPRFAndCORS(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
 		t.Fatal(err)
 	}
-	if p.Version != 6 || len(p.OPRF.CoprimeProof) != 9 || p.ServerTime%10 != 0 {
+	if p.Version != 6 || len(p.OPRF.CoprimeProof) != 9 || p.ServerTime%10 != 0 || len(p.PoWEpoch) != wire.PoWEpochB64Len {
 		t.Fatalf("unexpected params payload: %+v", p)
+	}
+	if decodedEpoch, err := base64.RawURLEncoding.Strict().DecodeString(p.PoWEpoch); err != nil || len(decodedEpoch) != wire.PoWEpochBytes {
+		t.Fatalf("invalid pow_epoch %q: len=%d err=%v", p.PoWEpoch, len(decodedEpoch), err)
 	}
 
 	// POST /v1/oprf: stale key_id -> 409, valid -> 200 (384 bytes).
@@ -151,7 +157,7 @@ func TestParamsOPRFAndCORS(t *testing.T) {
 }
 
 func TestObjectCRUDAndLimits(t *testing.T) {
-	_, ts := setupTestServer(t, false)
+	srv, ts := setupTestServer(t, false)
 	now := time.Now().Unix()
 
 	var lookupKey, delToken [32]byte
@@ -170,7 +176,7 @@ func TestObjectCRUDAndLimits(t *testing.T) {
 	postReq.Header.Set(wire.HeaderKey, keyB64)
 	postReq.Header.Set(wire.HeaderDeleteHash, dhB64)
 	postReq.Header.Set(wire.HeaderTTL, "120")
-	postReq.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpPost, lookupKey, 10, 4, now))
+	postReq.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpPost, lookupKey, 10, 4, now))
 
 	postResp, err := http.DefaultClient.Do(postReq)
 	if err != nil {
@@ -196,7 +202,7 @@ func TestObjectCRUDAndLimits(t *testing.T) {
 	}
 
 	// GET /v1/ns/rocket/object -> 200 with exact body
-	getPoW := solvePoWHeader("rocket", wire.PoWOpGet, lookupKey, 10, 4, now)
+	getPoW := solvePoWHeader(srv, "rocket", wire.PoWOpGet, lookupKey, 10, 4, now)
 	getReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/ns/rocket/object", nil)
 	getReq.Header.Set(wire.HeaderKey, keyB64)
 	getReq.Header.Set(wire.HeaderPoW, getPoW)
@@ -230,7 +236,7 @@ func TestObjectCRUDAndLimits(t *testing.T) {
 	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/v1/ns/rocket/object", nil)
 	delReq.Header.Set(wire.HeaderKey, keyB64)
 	delReq.Header.Set(wire.HeaderDeleteToken, dtB64)
-	delReq.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpDelete, lookupKey, 10, 4, now))
+	delReq.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpDelete, lookupKey, 10, 4, now))
 	delResp, err := http.DefaultClient.Do(delReq)
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +248,7 @@ func TestObjectCRUDAndLimits(t *testing.T) {
 
 	getReq3, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/ns/rocket/object", nil)
 	getReq3.Header.Set(wire.HeaderKey, keyB64)
-	getReq3.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpGet, lookupKey, 10, 4, now+1))
+	getReq3.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpGet, lookupKey, 10, 4, now+1))
 	getResp3, err := http.DefaultClient.Do(getReq3)
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +265,7 @@ func TestObjectCRUDAndLimits(t *testing.T) {
 	bigReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/ns/rocket/object", bytes.NewReader(bigBody))
 	bigReq.Header.Set(wire.HeaderKey, base64.RawURLEncoding.EncodeToString(key2[:]))
 	bigReq.Header.Set(wire.HeaderDeleteHash, dhB64)
-	bigReq.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpPost, key2, 10, 4, now))
+	bigReq.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpPost, key2, 10, 4, now))
 	bigResp, err := http.DefaultClient.Do(bigReq)
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +277,7 @@ func TestObjectCRUDAndLimits(t *testing.T) {
 }
 
 func TestPutOverwriteDeleteToken(t *testing.T) {
-	_, ts := setupTestServer(t, true)
+	srv, ts := setupTestServer(t, true)
 	now := time.Now().Unix()
 
 	var lookupKey, delToken [32]byte
@@ -287,7 +293,7 @@ func TestPutOverwriteDeleteToken(t *testing.T) {
 	req1, _ := http.NewRequest(http.MethodPut, ts.URL+"/v1/ns/rocket/object", bytes.NewReader([]byte("v1")))
 	req1.Header.Set(wire.HeaderKey, keyB64)
 	req1.Header.Set(wire.HeaderDeleteHash, dhB64)
-	req1.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpPut, lookupKey, 10, 4, now))
+	req1.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpPut, lookupKey, 10, 4, now))
 	resp1, err := http.DefaultClient.Do(req1)
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +307,7 @@ func TestPutOverwriteDeleteToken(t *testing.T) {
 	req2, _ := http.NewRequest(http.MethodPut, ts.URL+"/v1/ns/rocket/object", bytes.NewReader([]byte("v2")))
 	req2.Header.Set(wire.HeaderKey, keyB64)
 	req2.Header.Set(wire.HeaderDeleteHash, dhB64)
-	req2.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpPut, lookupKey, 10, 4, now+1))
+	req2.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpPut, lookupKey, 10, 4, now+1))
 	resp2, err := http.DefaultClient.Do(req2)
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +322,7 @@ func TestPutOverwriteDeleteToken(t *testing.T) {
 	req3.Header.Set(wire.HeaderKey, keyB64)
 	req3.Header.Set(wire.HeaderDeleteHash, dhB64)
 	req3.Header.Set(wire.HeaderDeleteToken, dtB64)
-	req3.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpPut, lookupKey, 10, 4, now+2))
+	req3.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpPut, lookupKey, 10, 4, now+2))
 	resp3, err := http.DefaultClient.Do(req3)
 	if err != nil {
 		t.Fatal(err)
@@ -637,7 +643,7 @@ func TestBypassTokenRefundAndContentLengthPrecheckAndGet404Replay(t *testing.T) 
 	req413, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/ns/rocket/object", bytes.NewReader(make([]byte, 1025)))
 	req413.Header.Set(wire.HeaderKey, keyB64)
 	req413.Header.Set(wire.HeaderDeleteHash, dhB64)
-	req413.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpPost, lookupKey, 10, 4, time.Now().Unix()))
+	req413.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpPost, lookupKey, 10, 4, time.Now().Unix()))
 	resp413, err := http.DefaultClient.Do(req413)
 	if err != nil {
 		t.Fatal(err)
@@ -704,7 +710,7 @@ func TestBypassTokenRefundAndContentLengthPrecheckAndGet404Replay(t *testing.T) 
 	reqIPCap, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/ns/rocket/object", bytes.NewReader([]byte("x")))
 	reqIPCap.Header.Set(wire.HeaderKey, base64.RawURLEncoding.EncodeToString(freshKey[:]))
 	reqIPCap.Header.Set(wire.HeaderDeleteHash, dhB64)
-	reqIPCap.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpPost, freshKey, 10, 4, time.Now().Unix()))
+	reqIPCap.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpPost, freshKey, 10, 4, time.Now().Unix()))
 	respIPCap, err := http.DefaultClient.Do(reqIPCap)
 	srv.ipWrites.Release("127.0.0.1")
 	if err != nil {
@@ -718,7 +724,7 @@ func TestBypassTokenRefundAndContentLengthPrecheckAndGet404Replay(t *testing.T) 
 	// GET 404 proof replay must return 403 on second attempt.
 	var missingKey [32]byte
 	_, _ = rand.Read(missingKey[:])
-	missingPoW := solvePoWHeader("rocket", wire.PoWOpGet, missingKey, 10, 4, time.Now().Unix())
+	missingPoW := solvePoWHeader(srv, "rocket", wire.PoWOpGet, missingKey, 10, 4, time.Now().Unix())
 	for attempt := 1; attempt <= 2; attempt++ {
 		gReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/ns/rocket/object", nil)
 		gReq.Header.Set(wire.HeaderKey, base64.RawURLEncoding.EncodeToString(missingKey[:]))
@@ -748,7 +754,7 @@ func TestSecurityHardeningHTTPAPI(t *testing.T) {
 		var zeroBody [wire.OPRFKeyBytes]byte
 		keySlot := sha256.Sum256(zeroBody[:])
 		now := time.Now().Unix()
-		powHdr := solvePoWHeader(oprfNamespace, wire.PoWOpOPRF, keySlot, wire.DefaultSmallBucket, 4, now)
+		powHdr := solvePoWHeader(srv, oprfNamespace, wire.PoWOpOPRF, keySlot, wire.DefaultSmallBucket, 4, now)
 
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/oprf", bytes.NewReader(zeroBody[:]))
 		req.Header.Set(wire.HeaderOPRFKeyID, srv.oprf.KeyID())
@@ -770,7 +776,7 @@ func TestSecurityHardeningHTTPAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		digest, err := crypto.VerifyPoW(crypto.NSHash(oprfNamespace), wire.PoWOpOPRF, keySlot, proof, 4, now)
+		digest, err := crypto.VerifyPoW(crypto.NSHash(oprfNamespace), wire.PoWOpOPRF, keySlot, crypto.InstanceHash(srv.cfg.InstanceID), srv.powEpochTokens(now), proof, 4, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -845,7 +851,7 @@ func TestSecurityHardeningHTTPAPI(t *testing.T) {
 		dh := sha256.Sum256(delToken[:])
 		keyB64 := base64.RawURLEncoding.EncodeToString(lookupKey[:])
 		dhB64 := base64.RawURLEncoding.EncodeToString(dh[:])
-		powHdr := solvePoWHeader("rocket", wire.PoWOpPost, lookupKey, 10, 4, time.Now().Unix())
+		powHdr := solvePoWHeader(srv, "rocket", wire.PoWOpPost, lookupKey, 10, 4, time.Now().Unix())
 
 		// Chunked upload (ContentLength == -1) -> 411 Length Required.
 		pr, pw := io.Pipe()
@@ -911,7 +917,7 @@ func TestSecurityHardeningHTTPAPI(t *testing.T) {
 		reqStall.ContentLength = 100
 		reqStall.Header.Set(wire.HeaderKey, base64.RawURLEncoding.EncodeToString(stallKey[:]))
 		reqStall.Header.Set(wire.HeaderDeleteHash, dhB64)
-		reqStall.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpPost, stallKey, 10, 4, time.Now().Unix()))
+		reqStall.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpPost, stallKey, 10, 4, time.Now().Unix()))
 
 		start := time.Now()
 		respStall, err := http.DefaultClient.Do(reqStall)
@@ -966,7 +972,7 @@ func TestSecurityHardeningHTTPAPI(t *testing.T) {
 		reqSeed, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/ns/rocket/object", bytes.NewReader([]byte("seed")))
 		reqSeed.Header.Set(wire.HeaderKey, base64.RawURLEncoding.EncodeToString(k1[:]))
 		reqSeed.Header.Set(wire.HeaderDeleteHash, base64.RawURLEncoding.EncodeToString(dh[:]))
-		reqSeed.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpPost, k1, 10, 0, time.Now().Unix()))
+		reqSeed.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpPost, k1, 10, 0, time.Now().Unix()))
 		respSeed, err := http.DefaultClient.Do(reqSeed)
 		if err != nil {
 			t.Fatal(err)
@@ -1001,7 +1007,7 @@ func TestSecurityHardeningHTTPAPI(t *testing.T) {
 		reqDel, _ := http.NewRequest(http.MethodDelete, ts.URL+"/v1/ns/rocket/object", nil)
 		reqDel.Header.Set(wire.HeaderKey, base64.RawURLEncoding.EncodeToString(k1[:]))
 		reqDel.Header.Set(wire.HeaderDeleteToken, base64.RawURLEncoding.EncodeToString(delTok[:]))
-		reqDel.Header.Set(wire.HeaderPoW, solvePoWHeader("rocket", wire.PoWOpDelete, k1, 10, 0, time.Now().Unix()))
+		reqDel.Header.Set(wire.HeaderPoW, solvePoWHeader(srv, "rocket", wire.PoWOpDelete, k1, 10, 0, time.Now().Unix()))
 		respDel, err := http.DefaultClient.Do(reqDel)
 		if err != nil {
 			t.Fatal(err)

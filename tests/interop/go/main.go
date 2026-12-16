@@ -51,25 +51,26 @@ type batchReq struct {
 	Flags       byte            `json:"flags,omitempty"`
 
 	// Keys & Blob
-	PreHex        string `json:"pre_hex,omitempty"`
-	OPRFSHex      string `json:"oprf_s_hex,omitempty"`
-	InstanceID    string `json:"instance_id,omitempty"`
-	Namespace     string `json:"namespace,omitempty"`
-	PlaintextHex  string `json:"plaintext_hex,omitempty"`
-	WireHex       string `json:"wire_hex,omitempty"`
-	LookupKeyHex  string `json:"lookup_key_hex,omitempty"`
-	KEKHex        string `json:"kek_hex,omitempty"`
-	KCommitHex    string `json:"kcommit_hex,omitempty"`
+	PreHex       string `json:"pre_hex,omitempty"`
+	OPRFSHex     string `json:"oprf_s_hex,omitempty"`
+	InstanceID   string `json:"instance_id,omitempty"`
+	Namespace    string `json:"namespace,omitempty"`
+	PlaintextHex string `json:"plaintext_hex,omitempty"`
+	WireHex      string `json:"wire_hex,omitempty"`
+	LookupKeyHex string `json:"lookup_key_hex,omitempty"`
+	KEKHex       string `json:"kek_hex,omitempty"`
+	KCommitHex   string `json:"kcommit_hex,omitempty"`
 
 	// PoW
-	BodyBytes    int64  `json:"body_bytes,omitempty"`
-	PoWOp        string `json:"pow_op,omitempty"`
-	KeySlotHex   string `json:"key_slot_hex,omitempty"`
-	TimestampSec int64  `json:"timestamp_sec,omitempty"`
-	SizeBucket   int    `json:"size_bucket,omitempty"`
-	Nonce        uint64 `json:"nonce,omitempty"`
+	BodyBytes    int64             `json:"body_bytes,omitempty"`
+	PoWOp        string            `json:"pow_op,omitempty"`
+	KeySlotHex   string            `json:"key_slot_hex,omitempty"`
+	TimestampSec int64             `json:"timestamp_sec,omitempty"`
+	SizeBucket   int               `json:"size_bucket,omitempty"`
+	PoWEpochHex  string            `json:"pow_epoch_hex,omitempty"`
+	Nonce        uint64            `json:"nonce,omitempty"`
 	Policy       *rocket.PoWPolicy `json:"policy,omitempty"`
-	OPRFPoWBits  int    `json:"oprf_pow_bits,omitempty"`
+	OPRFPoWBits  int               `json:"oprf_pow_bits,omitempty"`
 }
 
 type attachmentDTO struct {
@@ -239,7 +240,15 @@ func handleBatchLine(line []byte) batchResp {
 		if len(req.PoWOp) == 1 {
 			opByte = req.PoWOp[0]
 		}
-		in, err := rocket.BuildPoWInput(req.Namespace, opByte, keySlot, req.TimestampSec, req.SizeBucket, req.Nonce)
+		var powEpoch [rocket.PoWEpochBytes]byte
+		if req.PoWEpochHex != "" {
+			rawEpoch := mustHex(req.PoWEpochHex)
+			if len(rawEpoch) != rocket.PoWEpochBytes {
+				return batchResp{OK: false, Error: "pow_epoch_hex must be 16 bytes"}
+			}
+			copy(powEpoch[:], rawEpoch)
+		}
+		in, err := rocket.BuildPoWInput(req.Namespace, opByte, keySlot, req.TimestampSec, req.SizeBucket, req.InstanceID, powEpoch, req.Nonce)
 		if err != nil {
 			return batchResp{OK: false, Error: err.Error()}
 		}
@@ -284,7 +293,7 @@ func runBatch() {
 }
 
 type e2ePayload struct {
-	Type        byte `json:"type"`
+	Type        byte   `json:"type"`
 	URL         string `json:"url,omitempty"`
 	Message     string `json:"message,omitempty"`
 	Attachments []struct {
