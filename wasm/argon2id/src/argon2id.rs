@@ -36,16 +36,14 @@ impl Block {
     #[inline]
     fn from_le_bytes(bytes: &[u8; 1024]) -> Self {
         let mut out = Self::ZERO;
-        for (i, chunk) in bytes.chunks_exact(8).enumerate() {
-            out.0[i] = u64::from_le_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]);
+        for (i, chunk) in bytes.as_chunks::<8>().0.iter().enumerate() {
+            out.0[i] = u64::from_le_bytes(*chunk);
         }
         out
     }
 
     #[inline]
-    fn to_le_bytes(&self, out: &mut [u8; 1024]) {
+    fn write_le_bytes(&self, out: &mut [u8; 1024]) {
         for (i, word) in self.0.iter().enumerate() {
             out[i * 8..(i + 1) * 8].copy_from_slice(&word.to_le_bytes());
         }
@@ -222,6 +220,7 @@ fn index_alpha(
 ///
 /// `blocks.len()` must be at least `aligned_block_count(m_cost, parallelism)`.
 /// All internal and scratch buffers are zeroized before returning.
+#[allow(clippy::too_many_arguments)]
 pub fn argon2id_hash_blocks(
     pwd: &[u8],
     salt: &[u8],
@@ -323,14 +322,14 @@ pub fn argon2id_hash_blocks(
                     );
                 }
 
-                let mut curr_offset = lane * q + slice * segment_length + starting_index;
+                let start_offset = lane * q + slice * segment_length + starting_index;
                 let mut prev_offset = if slice == 0 && starting_index == 0 {
                     lane * q + q - 1
                 } else {
-                    curr_offset - 1
+                    start_offset - 1
                 };
 
-                for index in starting_index..segment_length {
+                for (curr_offset, index) in (start_offset..).zip(starting_index..segment_length) {
                     if data_independent && index > 0 && index % 128 == 0 {
                         next_addresses(
                             &mut addr_block,
@@ -371,7 +370,6 @@ pub fn argon2id_hash_blocks(
                     );
 
                     prev_offset = curr_offset;
-                    curr_offset += 1;
                 }
             }
         }
@@ -389,7 +387,7 @@ pub fn argon2id_hash_blocks(
     for lane in 1..p {
         final_block.xor_from(&blocks[lane * q + q - 1]);
     }
-    final_block.to_le_bytes(&mut block_bytes);
+    final_block.write_le_bytes(&mut block_bytes);
     final_block.zeroize();
 
     h_prime(&block_bytes, &[], out);

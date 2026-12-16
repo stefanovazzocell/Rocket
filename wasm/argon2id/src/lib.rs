@@ -70,6 +70,9 @@ pub extern "C" fn argon2id_version() -> u32 {
 }
 
 /// Zeroizes `len` bytes starting at `ptr` using volatile writes.
+///
+/// # Safety
+/// `ptr` must be null or point to a valid writable allocation of at least `len` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn zeroize(ptr: *mut u8, len: usize) {
     if ptr.is_null() || len == 0 || !valid_range(ptr as usize, len) {
@@ -233,6 +236,10 @@ mod stub_alloc {
 }
 
 /// Allocates `len` 16-byte-aligned bytes in WASM linear memory.
+///
+/// # Safety
+/// Must be called from a single-threaded WASM host context; callers must free or zeroize
+/// the returned buffer via `dealloc` with the same `len`.
 #[no_mangle]
 pub unsafe extern "C" fn alloc(len: usize) -> *mut u8 {
     #[cfg(target_arch = "wasm32")]
@@ -250,6 +257,9 @@ pub unsafe extern "C" fn alloc(len: usize) -> *mut u8 {
 }
 
 /// Zeroizes and frees `len` bytes at `ptr` previously returned by `alloc`.
+///
+/// # Safety
+/// `ptr` must be null or a pointer previously returned by `alloc(len)` that is no longer aliased.
 #[no_mangle]
 pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
     if ptr.is_null() || !valid_range(ptr as usize, len) {
@@ -282,6 +292,10 @@ pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
 /// - `-1`: null, out-of-bounds, or overlapping pointer range
 /// - `-2`: invalid Argon2id parameters (`t_cost < 1`, `parallelism < 1`, `m_cost < 8 * parallelism`, `out_len < 4`)
 /// - `-3`: memory allocation failure
+///
+/// # Safety
+/// `pwd_ptr`, `salt_ptr`, and `out_ptr` must be valid, non-overlapping pointers for
+/// `pwd_len`, `salt_len`, and `out_len` bytes respectively.
 #[no_mangle]
 pub unsafe extern "C" fn argon2id_hash(
     pwd_ptr: *const u8,
