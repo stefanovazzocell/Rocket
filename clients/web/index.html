@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="rocket-instance-id" content="">
+  <meta name="color-scheme" content="dark light">
+  <title>Rocket</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <main class="card squircle">
+      <div class="card-head">
+        <div class="head-left">
+          <button type="button" class="brand-btn" id="brand-reset" title="New share">Rocket</button>
+          <button type="button" class="theme-btn" id="theme-toggle" aria-label="Toggle color theme">Theme: Dark</button>
+        </div>
+        <div class="segmented squircle" role="tablist" aria-label="Share type" id="type-tabs">
+          <button type="button" role="tab" aria-selected="true" data-kind="msg">Message &amp; Files</button>
+          <button type="button" role="tab" aria-selected="false" data-kind="url">Short URL</button>
+        </div>
+      </div>
+
+      <div id="error-banner" class="error-banner squircle" role="alert" hidden></div>
+
+      <!-- CREATE -->
+      <form id="create-view" class="view-panel" autocomplete="off">
+        <div class="row-2">
+          <div class="field">
+            <label for="share-id">Share ID</label>
+            <div class="input-group">
+              <input id="share-id" class="mono squircle" type="text" autocomplete="off" spellcheck="false" minlength="4" maxlength="256" required>
+              <button type="button" id="regen-id" class="squircle" title="Generate random Share ID" aria-label="Generate random Share ID">&#x21bb;</button>
+            </div>
+            <div class="strength" aria-live="polite">
+              <div class="strength-track"><div class="strength-fill" id="strength-fill" data-level="strong"></div></div>
+              <span class="strength-text" id="strength-text">80-bit</span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="ttl">Expiration</label>
+            <select id="ttl" class="squircle">
+              <option value="60">1 minute</option>
+              <option value="600" selected>10 minutes</option>
+              <option value="3600">1 hour</option>
+              <option value="86400">1 day</option>
+              <option value="172800">2 days</option>
+              <option value="259200">3 days</option>
+              <option value="604800">1 week</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field" id="panel-url" hidden>
+          <div class="label-row">
+            <label for="target-url">Destination URL</label>
+            <span class="hint" id="url-quota-text">127 B / 96 MiB</span>
+          </div>
+          <input id="target-url" class="squircle" type="url" autocomplete="off" placeholder="https://example.com/private">
+        </div>
+
+        <div id="panel-msg" class="field stack-gap">
+          <div class="field">
+            <div class="label-row">
+              <label for="message">Message</label>
+              <span class="hint" id="char-count">0 chars</span>
+            </div>
+            <textarea id="message" class="squircle" autocomplete="off" maxlength="500000" placeholder="Write an encrypted note..."></textarea>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <span class="field-label">Attachments</span>
+              <span class="hint" id="quota-text">0 B / 96 MiB</span>
+            </div>
+            <input type="file" id="file-input" multiple hidden>
+            <label for="file-input" class="dropzone squircle" id="dropzone">Drop files here or click to browse</label>
+            <div class="toggle-bar squircle" id="img-opt-bar" hidden>
+              <label class="check-label" id="lbl-strip-exif"><input type="checkbox" id="cb-strip-exif"><span>Strip PNG/JPG/WebP EXIF</span></label>
+              <label class="check-label" id="lbl-compress-img"><input type="checkbox" id="cb-compress-img"><span id="lbl-compress-text">Compress images</span></label>
+            </div>
+            <div class="file-list" id="create-files" hidden></div>
+          </div>
+        </div>
+
+        <button type="submit" class="btn-primary squircle" id="submit-btn">Encrypt &amp; Share</button>
+      </form>
+
+      <!-- UPLOADED / SHARE LINK -->
+      <section id="uploaded-view" class="view-panel stack-gap" hidden>
+        <div class="field">
+          <div class="label-row">
+            <label for="share-url">Share link</label>
+            <button type="button" class="btn-secondary btn-sm squircle" id="copy-link-btn">Copy</button>
+          </div>
+          <input id="share-url" class="mono squircle" type="url" readonly>
+        </div>
+        <div class="view-actions">
+          <button type="button" class="btn-secondary squircle" id="new-after-upload">Create New Share</button>
+        </div>
+      </section>
+
+      <!-- VIEW / DECRYPTED -->
+      <section id="read-view" class="view-panel stack-gap" hidden>
+        <div id="view-stream-banner" class="view-banner squircle" hidden>
+          <span id="view-stream-label">Downloading remaining attachments...</span>
+        </div>
+        <div class="field" id="view-url-box" hidden>
+          <div id="view-url-warn" class="warn-pill" hidden></div>
+          <div class="label-row">
+            <label for="view-url">Destination URL</label>
+            <button type="button" class="btn-secondary btn-sm squircle" id="copy-url-btn">Copy</button>
+          </div>
+          <input id="view-url" class="mono squircle" type="text" readonly>
+          <div class="view-actions mt-xs">
+            <a id="open-url-link" class="btn-primary btn-link-cta squircle" href="#" target="_blank" rel="noopener noreferrer">Open Link</a>
+          </div>
+        </div>
+
+        <div class="field" id="view-msg-box" hidden>
+          <div class="label-row">
+            <label for="view-msg">Message</label>
+            <button type="button" class="btn-secondary btn-sm squircle" id="copy-msg-btn">Copy</button>
+          </div>
+          <textarea id="view-msg" class="squircle" readonly></textarea>
+        </div>
+
+        <div class="field" id="view-att-box" hidden>
+          <div class="label-row">
+            <span class="field-label" id="att-heading">Attachments</span>
+            <button type="button" class="link-btn" id="download-all-btn">Download all</button>
+          </div>
+          <div class="file-list" id="view-files"></div>
+        </div>
+
+        <div class="view-actions">
+          <button type="button" class="btn-secondary squircle" id="new-after-view">Create New Share</button>
+        </div>
+      </section>
+
+      <!-- PROGRESS -->
+      <section id="progress-view" class="progress-box view-panel" hidden>
+        <div class="progress-meta">
+          <span id="progress-label">Deriving key (Argon2id)...</span>
+          <span id="progress-pct">0%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="view-actions mt-sm">
+          <button type="button" class="btn-secondary squircle" id="cancel-progress">Cancel</button>
+        </div>
+      </section>
+
+      <!-- DELETED CONFIRMATION -->
+      <section id="deleted-view" class="view-panel stack-gap" hidden>
+        <div class="view-banner squircle">
+          <span>Share deleted</span>
+        </div>
+        <div class="view-actions">
+          <button type="button" class="btn-secondary squircle" id="new-after-delete">Create a new share</button>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <button type="button" id="open-session">Session</button>
+      <button type="button" id="open-terms">Terms</button>
+      <button type="button" id="open-privacy">Privacy</button>
+      <button type="button" id="open-report">Delete</button>
+      <button type="button" id="version-tag" class="version-btn">v6.0.0</button>
+    </footer>
+  </div>
+
+  <div id="copy-toast" popover="manual" role="status" aria-live="polite">Copied to clipboard</div>
+
+  <dialog id="bypass-dialog" class="squircle" closedby="any">
+    <h2>PoW Bypass Token</h2>
+    <p class="warn-text">Stored in this browser's localStorage. Do not use on shared devices.</p>
+    <form id="bypass-form" class="stack-gap-sm">
+      <div class="field">
+        <label for="bypass-token-input">Bypass Token</label>
+        <input id="bypass-token-input" class="mono squircle" type="password" autocomplete="off" spellcheck="false" placeholder="Paste bypass token">
+      </div>
+      <div id="bypass-remaining" class="hint" aria-live="polite">No token saved.</div>
+      <div class="dialog-actions">
+        <button type="button" class="btn-secondary squircle" id="bypass-clear">Clear</button>
+        <button type="button" class="btn-secondary squircle" data-close-dialog>Close</button>
+        <button type="submit" class="btn-secondary btn-accent squircle">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-lightbox" class="squircle" closedby="any">
+    <div class="lb-head">
+      <h2 id="lb-title">Image Preview</h2>
+      <span id="lb-counter" class="hint"></span>
+    </div>
+    <div class="lb-stage" id="lb-stage">
+      <button type="button" class="lb-nav lb-prev" id="lb-prev" aria-label="Previous image">&#x2039;</button>
+      <img id="lb-img" class="lightbox-img" alt="">
+      <button type="button" class="lb-nav lb-next" id="lb-next" aria-label="Next image">&#x203a;</button>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn-secondary squircle" id="lb-save">Save</button>
+      <button type="button" class="btn-secondary squircle" data-close-dialog>Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-text" class="squircle" closedby="any">
+    <h2 id="txt-title">Text Preview</h2>
+    <pre id="txt-body" class="text-preview squircle"></pre>
+    <div class="dialog-actions">
+      <button type="button" class="btn-secondary squircle" id="txt-save">Save</button>
+      <button type="button" class="btn-secondary squircle" data-close-dialog>Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="session-dialog" class="squircle" closedby="any">
+    <h2>Cryptography &amp; Session</h2>
+    <div class="details-body">
+      <div><strong>Cipher:</strong> AES-256-GCM (16 MiB chunks, CMT-4)</div>
+      <div><strong>KDF Engine:</strong> <span id="session-kdf">Argon2id (checking...)</span></div>
+      <div><strong>Instance:</strong> <span id="session-instance">Not fetched yet</span></div>
+      <div><strong>OPRF Key ID:</strong> <span id="session-oprf-id">-</span></div>
+      <div><strong>PoW bits:</strong> <span id="session-pow-bits">-</span></div>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn-secondary squircle" data-close-dialog>Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="save-warn-dialog" class="squircle" closedby="any">
+    <h2>Security Warning</h2>
+    <p>Files are encrypted end-to-end and are not scanned for malware or malicious content. Only open files from people you trust.</p>
+    <p id="save-warn-detail" class="warn-text" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn-secondary squircle" data-close-dialog>Cancel</button>
+      <button type="button" class="btn-secondary btn-accent squircle" id="save-warn-confirm">Download anyway</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-delete" class="squircle" closedby="any">
+    <h2>Delete Share</h2>
+    <p>Enter the Share ID to delete it immediately. The server cannot see Share IDs or content; deletion is automatic and irreversible.</p>
+    <form id="delete-form" class="stack-gap-sm">
+      <div class="field">
+        <label for="del-id">Share ID</label>
+        <input id="del-id" class="mono squircle" type="text" placeholder="Paste Share ID here" minlength="4" maxlength="256" required>
+      </div>
+      <div id="del-status" class="hint" aria-live="polite"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn-secondary squircle" id="del-cancel" data-close-dialog>Cancel</button>
+        <button type="submit" class="btn-secondary btn-danger squircle" id="del-submit">Delete Share</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-terms" class="squircle" closedby="any">
+    <h2>Terms of Service</h2>
+    <p>Personal, non-commercial encrypted sharing service. By using Rocket you agree to comply with applicable laws and not distribute illegal, malicious, or infringing material.</p>
+    <ul>
+      <li>Do not attempt to access shares not intended for you.</li>
+      <li>No load testing or denial-of-service against the service.</li>
+      <li>Provided as-is without warranty; ephemeral data resets on server restart.</li>
+    </ul>
+    <div class="dialog-actions">
+      <button type="button" class="btn-secondary squircle" data-close-dialog>Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-privacy" class="squircle" closedby="any">
+    <h2>Privacy Policy</h2>
+    <p>All payloads are encrypted on your device before upload. The server stores only a blinded lookup key, encrypted payload, and expiration timestamp.</p>
+    <ul>
+      <li>No PII or analytics cookies are collected.</li>
+      <li>Data is deleted on expiration, manual deletion, or server restart.</li>
+      <li>Decryption keys never leave your browser.</li>
+      <li>If this instance is proxied through Cloudflare (or another CDN/reverse proxy), that provider may collect network or connection metadata under its own privacy policy; Share IDs never leave your browser and lookup keys are omitted from URLs.</li>
+    </ul>
+    <div class="dialog-actions">
+      <button type="button" class="btn-secondary squircle" data-close-dialog>Close</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
