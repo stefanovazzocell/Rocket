@@ -1,0 +1,66 @@
+name: Bug report
+description: Report a bug in the Rocket server, web UI, CLI, or client libraries
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Do not include real share links, share passwords, bypass tokens, or server secrets.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Web UI
+        - Server (Go)
+        - TypeScript client
+        - Go CLI / client
+        - Rust Argon2id WASM
+        - Container / Deployment
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear, concise description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen instead.
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include relevant versions (browser + OS, server version/commit, Docker/Podman, CDN/proxy if applicable).
+      placeholder: |
+        - Rocket version / commit:
+        - Browser & OS (if Web UI):
+        - Deployment (local / container / reverse proxy):
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console / network / server output
+      description: Relevant error messages, HTTP status codes, or logs (redact any sensitive values).
+      render: text

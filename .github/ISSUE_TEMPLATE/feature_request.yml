@@ -1,0 +1,41 @@
+name: Feature request
+description: Suggest a new feature or improvement for Rocket
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Area
+      options:
+        - Web UI
+        - Server (Go)
+        - TypeScript client
+        - Go CLI / client
+        - Cryptography / Protocol
+        - Container / Deployment
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or goal
+      description: Describe the use case or problem you want to solve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you would like this to work.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or tradeoffs
+      description: Any alternative approaches, security/privacy tradeoffs, or constraints to keep in mind.

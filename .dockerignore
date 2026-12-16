@@ -1,0 +1,4 @@
+.git
+dist
+wasm/argon2id/target
+node_modules
