@@ -1,0 +1,34 @@
+{
+  "listen_addr": "127.0.0.1:8080",
+  "data_dir": "./data",
+  "static_dir": "./dist/web",
+  "instance_id": "rocket.local",
+  "persist_mode": "ephemeral",
+  "force_ephemeral_wipe": false,
+  "cors_origins": [],
+  "oprf_pow_bits": 0,
+  "max_concurrent_reads": 64,
+  "max_concurrent_writes": 32,
+  "max_concurrent_oprf": 32,
+  "namespaces": [
+    {
+      "name": "rocket",
+      "max_object_bytes": 101711872,
+      "max_objects": 100000,
+      "quota_bytes": 10737418240,
+      "min_ttl_sec": 60,
+      "max_ttl_sec": 604800,
+      "allow_put": false,
+      "delete_tombstone": true,
+      "max_tombstone_ttl_sec": 43200,
+      "require_delete_hash": true,
+      "pow": {
+        "get_bits": 16,
+        "post_base_bits": 18,
+        "post_size_step_bits": 1,
+        "delete_bits": 24
+      }
+    }
+  ],
+  "bypass_tokens": []
+}
